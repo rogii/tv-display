@@ -19,7 +19,10 @@ The kiosk starts immediately and at boot. Omit `--url` to install with a blank s
 
 ## Remote access through Cloudflare
 
-The installer installs the connector independently of the kiosk. For private SSH administration, create a **remotely managed Cloudflare Tunnel** and a **self-hosted Cloudflare Access application** for a hostname on your Cloudflare domain. Set an Allow policy limited to the identities that should have SSH access. Add a published application route for the same hostname with service type **SSH** and destination `127.0.0.1:22`. Use the Pi's existing SSH user and key. [Cloudflare's SSH tunnel instructions](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/)
+The kiosk loads the display service directly. If it runs on the Pi, use its loopback URL, such as `http://127.0.0.1:8080/`. On the Pi, bind both web services to loopback so the connector can reach them and they stay off the LAN.
+
+1. In Cloudflare Zero Trust, create self-hosted **Access** applications for the admin and display debug hostnames. Give both an Allow policy limited to the administrators who need access.
+2. Create a **remotely managed Cloudflare Tunnel**. Add one published application route for each Access hostname, pointing to its own local HTTP origin. For example, use `http://127.0.0.1:8081` for the admin service and `http://127.0.0.1:8080` for the display service. Enable **Protect with Access** for each route using its Access application. [Cloudflare's self-hosted application instructions](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
 
 On the Pi, run the command below and paste only the tunnel token from the dashboard when prompted. The prompt hides the token. The installer stores it in a root-only file and passes it to the connector through a systemd credential. Run the same command again when rotating the token. [Cloudflare's tunnel token instructions](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/)
 
@@ -27,13 +30,7 @@ On the Pi, run the command below and paste only the tunnel token from the dashbo
 sudo bash install.sh --tunnel
 ```
 
-Once Cloudflare reports a healthy connector, install `cloudflared` on your administration computer and connect using the published hostname.
-
-```sh
-ssh -o 'ProxyCommand=cloudflared access ssh --hostname %h' your-user@ssh.example.com
-```
-
-Test from outside the Pi's network. The kiosk URL and the Cloudflare hostname are configured independently.
+Once Cloudflare reports a healthy connector, open both hostnames in a fresh browser session from outside the Pi's network. Each should require Cloudflare Access sign-in. After signing in, check that each hostname opens its intended service and that the TV can still load the local display URL on its own.
 
 ## Check the services
 
