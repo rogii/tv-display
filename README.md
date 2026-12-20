@@ -24,7 +24,7 @@ The kiosk loads the display service directly. If it runs on the Pi, use its loop
 1. In Cloudflare Zero Trust, create self-hosted **Access** applications for the admin and display debug hostnames. Give both an Allow policy limited to the administrators who need access.
 2. Create a **remotely managed Cloudflare Tunnel**. Add one published application route for each Access hostname, pointing to its own local HTTP origin. For example, use `http://127.0.0.1:8081` for the admin service and `http://127.0.0.1:8080` for the display service. Enable **Protect with Access** for each route using its Access application. [Cloudflare's self-hosted application instructions](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
 
-On the Pi, run the command below and paste only the tunnel token from the dashboard when prompted. The prompt hides the token. The installer stores it in a root-only file and passes it to the connector through a systemd credential. Run the same command again when rotating the token. [Cloudflare's tunnel token instructions](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/)
+On an interactive first install, enter the Tunnel ID from the Cloudflare dashboard or press Enter to configure it later. The installer then prompts for the matching tunnel token with input hidden. It stores the token in a root-only file, passes it through a systemd credential, and enables the connector service at boot. To configure the tunnel later or rotate its token, run the command below. [Cloudflare's tunnel token instructions](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/)
 
 ```sh
 sudo bash install.sh --tunnel

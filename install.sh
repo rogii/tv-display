@@ -5,7 +5,7 @@ usage() {
     cat <<'EOF'
 Usage:
   sudo bash install.sh [--url URL]    Install or update the kiosk and cloudflared
-  sudo bash install.sh --tunnel      Set or rotate the Cloudflare Tunnel token
+  sudo bash install.sh --tunnel      Configure or rotate the Cloudflare Tunnel credential
 
 The kiosk starts on HDMI. A fresh install without --url opens a blank page.
 EOF
@@ -53,7 +53,18 @@ configure_tunnel() (
         fail 'A separate cloudflared service is already running on this Pi.'
     fi
 
-    [[ -t 0 ]] || fail 'Open an interactive terminal to enter the token.'
+    [[ -t 0 ]] || fail 'Open an interactive terminal to configure the tunnel.'
+    if [[ ${1:-} == optional ]]; then
+        printf 'Cloudflare Tunnel ID (Enter to configure later): ' >&2
+        IFS= read -r tunnel_id || return 0
+        [[ -n $tunnel_id ]] || return 0
+    else
+        printf 'Cloudflare Tunnel ID: ' >&2
+        IFS= read -r tunnel_id || fail 'Enter the tunnel ID in the terminal.'
+    fi
+    uuid_pattern='^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$'
+    [[ $tunnel_id =~ $uuid_pattern ]] || fail 'Use the tunnel UUID from the Cloudflare dashboard.'
+
     terminal_state=$(stty -g)
     trap 'stty "$terminal_state"' EXIT
     trap 'exit 1' HUP INT TERM
@@ -63,7 +74,20 @@ configure_tunnel() (
     stty "$terminal_state"
     printf '\n' >&2
     trap - EXIT HUP INT TERM
-    [[ $token =~ ^[A-Za-z0-9_+/=-]+$ ]] || fail 'Paste only the tunnel token.'
+    # Match the tunnel UUID in cloudflared's standard base64-encoded JSON token.
+    printf '%s' "$token" | python3 -c '
+import base64
+import json
+import sys
+import uuid
+
+try:
+    credentials = json.loads(base64.b64decode(sys.stdin.buffer.read(), validate=True))
+    matches = uuid.UUID(credentials["t"]) == uuid.UUID(sys.argv[1])
+except (KeyError, TypeError, ValueError, AttributeError):
+    matches = False
+sys.exit(0 if matches else 1)
+' "$tunnel_id" || fail 'The token is invalid or belongs to a different tunnel.'
 
     umask 077
     token_file=$(mktemp "$config_dir/.tunnel-token.XXXXXX")
@@ -73,6 +97,7 @@ configure_tunnel() (
     mv -fT -- "$token_file" "$config_dir/tunnel-token"
     systemctl enable tv-display-tunnel.service
     systemctl restart tv-display-tunnel.service
+    printf 'Enabled the Cloudflare Tunnel connector for %s.\n' "$tunnel_id"
     printf '%s\n' 'Check tunnel registration in Cloudflare or with journalctl -u tv-display-tunnel.service.'
 )
 
@@ -85,7 +110,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
     ca-certificates curl cage chromium chromium-sandbox dbus-user-session \
-    fonts-liberation kbd libpam-systemd
+    fonts-liberation kbd libpam-systemd python3
 
 apt_key=$(mktemp)
 trap 'rm -f -- "$apt_key"' EXIT
@@ -114,6 +139,8 @@ systemctl enable tv-display-kiosk.service
 systemctl restart tv-display-kiosk.service
 if [[ -s $config_dir/tunnel-token ]]; then
     systemctl try-restart tv-display-tunnel.service
+elif [[ -t 0 ]]; then
+    configure_tunnel optional
 else
     printf '%s\n' 'Run sudo bash install.sh --tunnel when the Cloudflare Tunnel token is ready.'
 fi
