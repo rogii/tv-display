@@ -2,6 +2,9 @@
 set -euo pipefail
 
 IFS= read -r url </etc/tv-display/kiosk-url
+case "$url" in
+    http://127.0.0.1:8080|http://127.0.0.1:8080/) url="http://127.0.0.1:8080/?hide_cursor=1" ;;
+esac
 
 if [[ -n ${RUNTIME_DIRECTORY:-} && -n ${WAYLAND_DISPLAY:-} ]]; then
     kiosk_pid=$$

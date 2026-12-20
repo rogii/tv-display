@@ -1,5 +1,9 @@
 import { api, paintBackground, paintText, placeFrame, trackDisplayHeight } from "./common.js";
 
+if (new URLSearchParams(location.search).get("hide_cursor") === "1") {
+  document.documentElement.classList.add("hide-cursor");
+}
+
 const display = document.getElementById("display");
 trackDisplayHeight(display);
 let revision;

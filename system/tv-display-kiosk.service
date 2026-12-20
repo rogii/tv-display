@@ -12,6 +12,8 @@ User=tv-kiosk
 RuntimeDirectory=tv-display-kiosk
 PAMName=tv-display
 Environment=XDG_SESSION_TYPE=wayland
+Environment=XCURSOR_PATH=/etc/tv-display/icons
+Environment=XCURSOR_THEME=tv-display
 Environment=WLR_LIBINPUT_NO_DEVICES=1
 TTYPath=/dev/tty7
 TTYReset=yes

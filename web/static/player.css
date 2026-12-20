@@ -1,4 +1,5 @@
 * { box-sizing: border-box; }
+.hide-cursor, .hide-cursor * { cursor: none !important; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #080e12; }
 #display {
   position: absolute; width: 100vw; height: 100vh; left: 50%; top: 50%;

@@ -106,6 +106,7 @@ if ! id tv-display >/dev/null 2>&1; then
     useradd --system --user-group --home-dir /var/lib/tv-display --shell /usr/sbin/nologin tv-display
 fi
 install -d -m 0755 "$config_dir" /usr/local/lib/tv-display
+bash "$project_dir/system/install-cursor-theme" "$config_dir"
 if [[ -n $kiosk_url || ! -f $config_dir/kiosk-url ]]; then
     printf '%s\n' "${kiosk_url:-http://127.0.0.1:8080/}" >"$config_dir/kiosk-url"
     chmod 0644 "$config_dir/kiosk-url"
