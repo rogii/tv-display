@@ -53,9 +53,16 @@ configure_tunnel() (
         fail 'A separate cloudflared service is already running on this Pi.'
     fi
 
-    IFS= read -r -s -p 'Cloudflare Tunnel token: ' token </dev/tty ||
-        fail 'Enter the token in an interactive terminal.'
-    printf '\n'
+    [[ -t 0 ]] || fail 'Open an interactive terminal to enter the token.'
+    terminal_state=$(stty -g)
+    trap 'stty "$terminal_state"' EXIT
+    trap 'exit 1' HUP INT TERM
+    stty -echo
+    printf 'Cloudflare Tunnel token: ' >&2
+    IFS= read -r token || fail 'Enter the token in the terminal.'
+    stty "$terminal_state"
+    printf '\n' >&2
+    trap - EXIT HUP INT TERM
     [[ $token =~ ^[A-Za-z0-9_+/=-]+$ ]] || fail 'Paste only the tunnel token.'
 
     umask 077
