@@ -21,12 +21,23 @@ from flask import (
     Flask, abort, jsonify, redirect, render_template, request, send_file,
     session, url_for,
 )
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 
 ROTATIONS = (0, 90, 180, 270)
 IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_LIBRARY = 512 * 1024 * 1024
+
+
+class AdminSessionInterface(SecureCookieSessionInterface):
+    def get_cookie_secure(self, app):
+        # Safari drops Secure cookies on HTTP loopback, including SSH forwards.
+        localhost = urlsplit(request.host_url).hostname in ("localhost", "127.0.0.1", "::1")
+        loopback = request.remote_addr in ("127.0.0.1", "::1")
+        if localhost and loopback and not request.is_secure:
+            return False
+        return super().get_cookie_secure(app)
 
 
 @contextmanager
@@ -176,6 +187,7 @@ def create_app():
     app.config.update(SECRET_KEY=auth["session_key"], SESSION_COOKIE_NAME="tv_display_admin",
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True,
                       SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=28800)
+    app.session_interface = AdminSessionInterface()
     failures = deque()
     login_lock = Lock()
 
@@ -189,7 +201,10 @@ def create_app():
             supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf", "")
             expected = session.get("csrf")
             if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
-                return {"error": "Your session expired. Reload the page and try again."}, 403
+                message = "Your session expired. Reload the page and try again."
+                if request.endpoint == "login":
+                    return render_template("login.html", error=message), 403
+                return {"error": message}, 403
 
     def signed_in(view):
         @wraps(view)
