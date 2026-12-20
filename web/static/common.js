@@ -23,6 +23,28 @@ export function placeFrame(element, frame) {
   for (const [style, field] of [["left", "x"], ["top", "y"], ["width", "w"], ["height", "h"]]) {
     element.style[style] = `${frame[field] / 10}%`;
   }
+  element.style.transform = frame.angle ? `rotate(${frame.angle}deg)` : "";
+}
+
+export function trackDisplayHeight(element) {
+  new ResizeObserver(([entry]) => {
+    element.style.setProperty("--display-height", `${entry.contentRect.height}px`);
+  }).observe(element);
+}
+
+const requestedFonts = new Set();
+
+export function paintText(element, frame) {
+  const family = `tv-display-${frame.font}`;
+  if (!requestedFonts.has(frame.font)) {
+    requestedFonts.add(frame.font);
+    const font = new FontFace(family, `url("/fonts/${encodeURIComponent(frame.font)}")`);
+    font.load().then((loaded) => document.fonts.add(loaded)).catch(() => requestedFonts.delete(frame.font));
+  }
+  element.textContent = frame.text;
+  element.style.fontFamily = `${family}, sans-serif`;
+  element.style.fontSize = `calc(var(--display-height, 400px) * ${frame.size / 1000})`;
+  element.style.color = frame.color;
 }
 
 export function paintBackground(element, background) {

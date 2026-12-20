@@ -13,11 +13,12 @@
       <div class="toolbar">
         <button type="button" data-add="slideshow" disabled>＋ Slideshow</button>
         <button type="button" data-add="web" disabled>＋ Website</button>
+        <button type="button" data-add="text" disabled>＋ Text</button>
         <span id="orientation" class="orientation"></span>
       </div>
       <div class="canvas-wrap">
         <div id="canvas" class="canvas" aria-label="Display layout">
-          <p id="empty-canvas">Add a slideshow or website to start.</p>
+          <p id="empty-canvas">Add a slideshow, website or text frame to start.</p>
         </div>
       </div>
     </section>
@@ -33,6 +34,7 @@
       <p id="empty-inspector">Select a frame to edit its settings.</p>
       <section id="settings" hidden aria-label="Selected frame">
         <label>Frame name <input id="frame-name" maxlength="80"></label>
+        <label>Rotation (°) <input type="number" id="frame-angle" min="-180" max="180" step="1"></label>
         <div id="web-settings" hidden>
           <label>Website URL <input type="url" id="frame-url" placeholder="https://example.com"></label>
           <p class="hint">The website must allow embedding.</p>
@@ -47,6 +49,16 @@
           <label>Add from library <select id="library"><option value="">Choose an image…</option></select></label>
           <label class="upload button">Upload images <input type="file" id="upload" multiple accept="image/jpeg,image/png,image/gif,image/webp"></label>
           <p class="hint">JPEG, PNG, GIF or WebP. Up to 12 MiB per file.</p>
+        </div>
+        <div id="text-settings" hidden>
+          <label>Text <textarea id="frame-text" rows="3" maxlength="2000"></textarea></label>
+          <label><span id="text-font-label">Font</span> <select id="text-font" aria-labelledby="text-font-label"></select></label>
+          <label class="upload button">Upload font <input type="file" id="upload-font" accept=".ttf,.otf,.woff,.woff2"></label>
+          <p class="hint">TTF, OTF, WOFF or WOFF2. Up to 4 MiB.</p>
+          <div class="fields">
+            <label>Text size (% of screen height) <input type="number" id="text-size" min="1" max="50" step="0.1"></label>
+            <label>Text color <input type="color" id="text-color"></label>
+          </div>
         </div>
         <fieldset>
           <legend>Position and size (%)</legend>

@@ -1,4 +1,4 @@
-import { api, update, paintBackground, placeFrame } from "./common.js";
+import { api, update, paintBackground, paintText, placeFrame, trackDisplayHeight } from "./common.js";
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas");
@@ -7,13 +7,16 @@ const publish = byId("publish");
 const addButtons = [...document.querySelectorAll("[data-add]")];
 const geometry = [...document.querySelectorAll("[data-geometry]")];
 const frameElements = new Map();
+const frameNames = { slideshow: "Slideshow", web: "Website", text: "Text" };
 let frames = [];
 let library = new Map();
+let fonts = new Map();
 let background;
 let selected = null;
 let revision;
 let dirty = false;
 let uploading = false;
+trackDisplayHeight(canvas);
 
 function notice(message, error = false) {
   byId("notice").textContent = message;
@@ -40,6 +43,7 @@ function select(id) {
   for (const [key, element] of frameElements) {
     element.setAttribute("aria-pressed", String(key === id));
     element.querySelector(".resize").hidden = key !== id;
+    element.querySelector(".rotate-handle").hidden = key !== id;
   }
   renderInspector();
 }
@@ -101,14 +105,23 @@ function renderInspector() {
   byId("empty-inspector").hidden = Boolean(frame);
   if (!frame) return;
   byId("frame-name").value = frame.name;
+  byId("frame-angle").value = frame.angle || 0;
   byId("web-settings").hidden = frame.kind !== "web";
   byId("slide-settings").hidden = frame.kind !== "slideshow";
+  byId("text-settings").hidden = frame.kind !== "text";
   if (frame.kind === "web") {
     byId("frame-url").value = frame.url;
-  } else {
+  } else if (frame.kind === "slideshow") {
     byId("slide-seconds").value = frame.seconds;
     byId("slide-fit").value = frame.fit;
     renderSlides(frame);
+  } else {
+    byId("frame-text").value = frame.text;
+    byId("text-size").value = frame.size / 10;
+    byId("text-color").value = frame.color;
+    const picker = byId("text-font");
+    picker.replaceChildren(...Array.from(fonts.values(), (font) => new Option(font.name, font.id)));
+    picker.value = frame.font;
   }
   showGeometry(frame);
 }
@@ -130,6 +143,10 @@ function updateBackgroundPreview() {
 function updatePreview(element, frame) {
   placeFrame(element, frame);
   element.querySelector(".frame-name").textContent = frame.name || "Untitled frame";
+  if (frame.kind === "text") {
+    paintText(element.querySelector(".frame-text"), frame);
+    return;
+  }
   const image = element.querySelector("img");
   const first = frame.images?.[0];
   image.hidden = !first;
@@ -156,14 +173,44 @@ function dragFrame(event, element, frame) {
   select(frame.id);
   element.focus({ preventScroll: true });
   const resizing = event.target.classList.contains("resize");
+  const rotating = event.target.classList.contains("rotate-handle");
   const rect = canvas.getBoundingClientRect();
+  const bounds = element.getBoundingClientRect();
+  const centerX = bounds.left + bounds.width / 2;
+  const centerY = bounds.top + bounds.height / 2;
+  const pointerAngle = (point) => Math.atan2(point.clientY - centerY, point.clientX - centerX) * 180 / Math.PI;
+  const initialAngle = pointerAngle(event);
   const horizontal = resizing ? "w" : "x";
   const vertical = resizing ? "h" : "y";
   const start = { ...frame };
+  const radians = (start.angle || 0) * Math.PI / 180;
+  const cosine = Math.cos(radians);
+  const sine = Math.sin(radians);
   const move = (pointer) => {
     if (pointer.pointerId !== event.pointerId) return;
-    constrain(frame, horizontal, start[horizontal] + 1000 * (pointer.clientX - event.clientX) / rect.width);
-    constrain(frame, vertical, start[vertical] + 1000 * (pointer.clientY - event.clientY) / rect.height);
+    if (rotating) {
+      const degrees = Math.round((start.angle || 0) + pointerAngle(pointer) - initialAngle);
+      frame.angle = ((degrees + 540) % 360) - 180;
+      byId("frame-angle").value = frame.angle;
+      placeFrame(element, frame);
+      changed();
+      return;
+    }
+    const dx = pointer.clientX - event.clientX;
+    const dy = pointer.clientY - event.clientY;
+    if (resizing) {
+      frame.x = start.x;
+      frame.y = start.y;
+      constrain(frame, "w", start.w + 1000 * (cosine * dx + sine * dy) / rect.width);
+      constrain(frame, "h", start.h + 1000 * (cosine * dy - sine * dx) / rect.height);
+      const dw = (frame.w - start.w) * rect.width / 1000;
+      const dh = (frame.h - start.h) * rect.height / 1000;
+      constrain(frame, "x", start.x + 500 * ((cosine - 1) * dw - sine * dh) / rect.width);
+      constrain(frame, "y", start.y + 500 * (sine * dw + (cosine - 1) * dh) / rect.height);
+    } else {
+      constrain(frame, horizontal, start[horizontal] + 1000 * dx / rect.width);
+      constrain(frame, vertical, start[vertical] + 1000 * dy / rect.height);
+    }
     if (frame[horizontal] !== start[horizontal] || frame[vertical] !== start[vertical]) changed();
     placeFrame(element, frame);
     showGeometry(frame);
@@ -182,13 +229,22 @@ function renderCanvas() {
     element.className = "frame";
     element.tabIndex = 0;
     element.setAttribute("role", "button");
-    const image = element.appendChild(document.createElement("img"));
-    image.alt = "";
-    image.draggable = false;
+    if (frame.kind === "text") {
+      element.classList.add("frame--text");
+      element.appendChild(document.createElement("p")).className = "frame-text";
+    } else {
+      const image = element.appendChild(document.createElement("img"));
+      image.alt = "";
+      image.draggable = false;
+    }
     element.appendChild(document.createElement("span")).className = "frame-name";
     const resize = element.appendChild(document.createElement("span"));
     resize.className = "resize";
     resize.setAttribute("aria-hidden", "true");
+    const rotate = element.appendChild(document.createElement("span"));
+    rotate.className = "rotate-handle";
+    rotate.textContent = "↻";
+    rotate.setAttribute("aria-hidden", "true");
     frameElements.set(frame.id, element);
     updatePreview(element, frame);
     element.addEventListener("pointerdown", (event) => dragFrame(event, element, frame));
@@ -213,24 +269,27 @@ for (const button of addButtons) {
   button.addEventListener("click", () => {
     const kind = button.dataset.add;
     const offset = (Math.floor(frames.length / 4) % 4) * 20;
-    const frame = { id: crypto.randomUUID(), kind, name: kind === "web" ? "Website" : "Slideshow",
+    const frame = { id: crypto.randomUUID(), kind, name: frameNames[kind], angle: 0,
       x: 60 + (frames.length % 2) * 460 + offset,
       y: 60 + (Math.floor(frames.length / 2) % 2) * 460 + offset, w: 420, h: 380 };
     if (kind === "web") frame.url = "";
+    else if (kind === "text") Object.assign(frame, { text: "Your text", font: "sans", size: 55, color: "#ffffff" });
     else Object.assign(frame, { images: [], seconds: 8, fit: "contain" });
     frames.push(frame);
     selected = frame.id;
     changed();
     renderCanvas();
-    byId("frame-name").focus();
-    byId("frame-name").select();
+    const input = byId(kind === "text" ? "frame-text" : "frame-name");
+    input.focus();
+    input.select();
   });
 }
 
 byId("frame-picker").addEventListener("change", (event) => select(event.target.value || null));
 
 for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"],
-  ["slide-seconds", "seconds", true], ["slide-fit", "fit"]]) {
+  ["slide-seconds", "seconds", true], ["slide-fit", "fit"], ["frame-text", "text"],
+  ["text-font", "font"], ["text-color", "color"]]) {
   byId(id).addEventListener("input", (event) => {
     const frame = selectedFrame();
     frame[field] = numeric ? event.target.valueAsNumber : event.target.value;
@@ -238,6 +297,18 @@ for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"]
     changed();
     updatePreview(frameElements.get(frame.id), frame);
   });
+}
+
+for (const [id, field, scale] of [["frame-angle", "angle", 1], ["text-size", "size", 10]]) {
+  const input = byId(id);
+  input.addEventListener("input", () => {
+    if (!Number.isFinite(input.valueAsNumber)) return;
+    const frame = selectedFrame();
+    frame[field] = clamp(input.valueAsNumber * scale, Number(input.min) * scale, Number(input.max) * scale);
+    changed();
+    updatePreview(frameElements.get(frame.id), frame);
+  });
+  input.addEventListener("change", () => { input.value = (selectedFrame()[field] || 0) / scale; });
 }
 
 for (const input of geometry) {
@@ -282,9 +353,7 @@ async function uploadImages(input, addImage) {
   const files = [...input.files];
   input.value = "";
   if (!files.length || uploading) return;
-  for (const id of ["upload", "upload-background"]) byId(id).disabled = true;
-  uploading = true;
-  refreshButtons();
+  setUploading(true);
   const errors = [];
   for (const file of files) {
     notice(`Uploading ${file.name}…`);
@@ -298,12 +367,16 @@ async function uploadImages(input, addImage) {
       errors.push(`${file.name}: ${error.message}`);
     }
   }
-  uploading = false;
-  for (const id of ["upload", "upload-background"]) byId(id).disabled = false;
-  refreshButtons();
+  setUploading(false);
   refreshSelected();
   renderBackground();
   notice(errors.join(" ") || (dirty ? "Unpublished changes" : "Images are available in the library."), Boolean(errors.length));
+}
+
+function setUploading(active) {
+  uploading = active;
+  for (const id of ["upload", "upload-background", "upload-font"]) byId(id).disabled = active;
+  refreshButtons();
 }
 
 byId("upload").addEventListener("change", (event) => {
@@ -321,6 +394,32 @@ byId("upload-background").addEventListener("change", (event) => {
     background.image = id;
     changed();
   });
+});
+
+byId("upload-font").addEventListener("change", async (event) => {
+  const input = event.target;
+  const file = input.files[0];
+  const frame = selectedFrame();
+  input.value = "";
+  if (!file || uploading) return;
+  setUploading(true);
+  notice(`Uploading ${file.name}…`);
+  try {
+    const form = new FormData();
+    form.set("font", file);
+    const font = await api("/api/fonts", { method: "POST", body: form });
+    fonts.set(font.id, font);
+    if (frames.includes(frame)) {
+      frame.font = font.id;
+      changed();
+    }
+    refreshSelected();
+    if (!dirty) notice("Font added to the library.");
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    setUploading(false);
+  }
 });
 
 publish.addEventListener("click", async () => {
@@ -372,6 +471,7 @@ async function load() {
     background = saved.background;
     revision = saved.revision;
     library = new Map(saved.library.map((entry) => [entry.id, entry]));
+    fonts = new Map(saved.fonts.map((entry) => [entry.id, entry]));
     setScreen(saved.screen);
     renderCanvas();
     renderBackground();

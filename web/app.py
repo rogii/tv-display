@@ -9,6 +9,8 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import subprocess
+import tempfile
 import time
 import uuid
 from collections import deque
@@ -31,6 +33,33 @@ MAX_UPLOAD = 12 * 1024 * 1024
 MAX_LIBRARY = 512 * 1024 * 1024
 HDMI_MODE = Path("/run/tv-display-kiosk/hdmi-mode")
 DEFAULT_BACKGROUND = {"color": "#080e12", "image": None}
+FONT_DIR = Path("/usr/share/fonts/truetype")
+BUILTIN_FONTS = {
+    "sans": ("Liberation Sans", "liberation/LiberationSans-Regular.ttf"),
+    "sans-bold": ("Liberation Sans Bold", "liberation/LiberationSans-Bold.ttf"),
+    "serif": ("Liberation Serif", "liberation/LiberationSerif-Regular.ttf"),
+    "serif-italic": ("Liberation Serif Italic", "liberation/LiberationSerif-Italic.ttf"),
+    "mono": ("Liberation Mono", "liberation/LiberationMono-Regular.ttf"),
+    "dejavu": ("DejaVu Sans", "dejavu/DejaVuSans.ttf"),
+    "dejavu-serif": ("DejaVu Serif", "dejavu/DejaVuSerif.ttf"),
+    "lato": ("Lato", "lato/Lato-Regular.ttf"),
+    "lato-heavy": ("Lato Heavy", "lato/Lato-Heavy.ttf"),
+}
+FONT_INPUT_LIMIT = 4 * 1024 * 1024
+FONT_OUTPUT_LIMIT = 8 * 1024 * 1024
+FONT_LIBRARY_LIMIT = 48 * 1024 * 1024
+
+
+def sanitize_font(data, sanitizer):
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "upload"
+        target = Path(directory) / "sanitized"
+        source.write_bytes(data)
+        subprocess.run([sanitizer, str(source), str(target)], check=True, timeout=10,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if target.stat().st_size > FONT_OUTPUT_LIMIT:
+            raise ValueError("The processed font is larger than 8 MiB.")
+        return target.read_bytes()
 
 
 class AdminSessionInterface(SecureCookieSessionInterface):
@@ -84,7 +113,7 @@ def validate_background(value, library):
     return dict(color=color.lower(), image=image)
 
 
-def validate_frames(value, library):
+def validate_frames(value, library, fonts):
     if not isinstance(value, list) or len(value) > 24:
         raise ValueError("A layout can have up to 24 frames.")
     frames = []
@@ -105,7 +134,10 @@ def validate_frames(value, library):
                         and x + width <= 1000 and y + height <= 1000)):
             raise ValueError("Frames must fit inside the display.")
         kind = frame.get("kind")
-        clean = dict(id=frame_id, name=name.strip(), x=x, y=y, w=width, h=height, kind=kind)
+        angle = frame.get("angle", 0)
+        if type(angle) is not int or not -180 <= angle <= 180:
+            raise ValueError("Choose a frame rotation between −180° and 180°.")
+        clean = dict(id=frame_id, name=name.strip(), x=x, y=y, w=width, h=height, kind=kind, angle=angle)
         if kind == "slideshow":
             images = frame.get("images")
             seconds = frame.get("seconds")
@@ -125,8 +157,22 @@ def validate_frames(value, library):
                         or parsed.username is not None or parsed.password is not None):
                 raise ValueError("Enter an HTTP or HTTPS website URL without credentials.")
             clean["url"] = url
+        elif kind == "text":
+            text = frame.get("text")
+            font = frame.get("font")
+            size = frame.get("size")
+            color = frame.get("color")
+            if not isinstance(text, str) or len(text) > 2000:
+                raise ValueError("Enter up to 2,000 characters for each text frame.")
+            if not isinstance(font, str) or font not in fonts:
+                raise ValueError("Choose a font from the font list.")
+            if type(size) is not int or not 10 <= size <= 500:
+                raise ValueError("Choose a text size from 1% to 50% of the display height.")
+            if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("Choose a valid text color.")
+            clean.update(text=text, font=font, size=size, color=color.lower())
         else:
-            raise ValueError("Choose a slideshow or website frame.")
+            raise ValueError("Choose a slideshow, website or text frame.")
         frames.append(clean)
     return frames
 
@@ -158,6 +204,9 @@ def create_app():
             CREATE TABLE IF NOT EXISTS media (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, image BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS fonts (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
+            );
         """)
         db.execute("BEGIN IMMEDIATE")
         if not any(row["name"] == "background" for row in db.execute("PRAGMA table_info(display)")):
@@ -181,6 +230,8 @@ def create_app():
 
     @app.errorhandler(413)
     def upload_too_large(_error):
+        if request.endpoint == "upload_font":
+            return {"error": "Upload one font at a time, up to 4 MiB."}, 413
         return {"error": "Upload one image at a time, up to 12 MiB."}, 413
 
     def media_response(media_id):
@@ -190,6 +241,18 @@ def create_app():
             abort(404)
         return send_file(io.BytesIO(asset["image"]), mimetype=asset["mime"],
                          download_name=asset["name"], etag=media_id, max_age=86400)
+
+    def font_response(font_id):
+        if font_id in BUILTIN_FONTS:
+            path = FONT_DIR / BUILTIN_FONTS[font_id][1]
+            if not path.is_file():
+                abort(404)
+            return send_file(path, mimetype="font/ttf", max_age=86400)
+        with database(db_path) as db:
+            font = db.execute("SELECT mime, data FROM fonts WHERE id = ?", (font_id,)).fetchone()
+        if not font:
+            abort(404)
+        return send_file(io.BytesIO(font["data"]), mimetype=font["mime"], etag=font_id, max_age=86400)
 
     if role == "player":
         @app.get("/")
@@ -211,6 +274,15 @@ def create_app():
                     and not any(str(media_id) in frame.get("images", []) for frame in settings["frames"])):
                 abort(404)
             return media_response(str(media_id))
+
+        @app.get("/fonts/<font_id>")
+        def player_font(font_id):
+            if font_id not in BUILTIN_FONTS:
+                with database(db_path) as db:
+                    frames = display_settings(db)["frames"]
+                if not any(frame.get("font") == font_id for frame in frames):
+                    abort(404)
+            return font_response(font_id)
 
         return app
 
@@ -303,7 +375,11 @@ def create_app():
         with database(db_path) as db:
             settings = display_settings(db)
             library = db.execute("SELECT id, name FROM media ORDER BY rowid DESC").fetchall()
-        return dict(settings, screen=screen_size(settings["rotation"]), library=[dict(asset) for asset in library])
+            uploaded_fonts = db.execute("SELECT id, name FROM fonts ORDER BY rowid DESC").fetchall()
+        fonts = [dict(id=font_id, name=face[0]) for font_id, face in BUILTIN_FONTS.items()]
+        fonts.extend(dict(asset) for asset in uploaded_fonts)
+        return dict(settings, screen=screen_size(settings["rotation"]),
+                    library=[dict(asset) for asset in library], fonts=fonts)
 
     @app.put("/api/layout")
     @signed_in
@@ -313,8 +389,9 @@ def create_app():
             return {"error": "Layout data is invalid."}, 400
         with database(db_path) as db:
             library = {row["id"] for row in db.execute("SELECT id FROM media")}
+            fonts = set(BUILTIN_FONTS) | {row["id"] for row in db.execute("SELECT id FROM fonts")}
             try:
-                frames = validate_frames(payload.get("frames"), library)
+                frames = validate_frames(payload.get("frames"), library, fonts)
                 background = validate_background(payload["background"], library) if "background" in payload else None
             except (ValueError, AttributeError, TypeError) as error:
                 return {"error": str(error) or "Invalid frame."}, 400
@@ -376,5 +453,47 @@ def create_app():
     @signed_in
     def admin_media(media_id):
         return media_response(str(media_id))
+
+    @app.get("/fonts/<font_id>")
+    @signed_in
+    def admin_font(font_id):
+        return font_response(font_id)
+
+    @app.post("/api/fonts")
+    @signed_in
+    def upload_font():
+        request.max_content_length = FONT_INPUT_LIMIT + 65536
+        asset = request.files.get("font")
+        if not asset or not asset.filename:
+            return {"error": "Choose a font file to upload."}, 400
+        sanitizer = shutil.which("ots-sanitize")
+        if not sanitizer:
+            return {"error": "Font uploads are unavailable on this installation."}, 503
+        raw = asset.read(FONT_INPUT_LIMIT + 1)
+        if len(raw) > FONT_INPUT_LIMIT:
+            return {"error": "Upload fonts up to 4 MiB each."}, 413
+        if raw[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"wOFF", b"wOF2"):
+            return {"error": "Choose a valid TTF, OTF, WOFF or WOFF2 font."}, 400
+        try:
+            data = sanitize_font(raw, sanitizer)
+        except ValueError as error:
+            return {"error": str(error)}, 413
+        except (OSError, subprocess.SubprocessError):
+            return {"error": "This font could not be validated."}, 400
+        mime = {b"OTTO": "font/otf", b"\x00\x01\x00\x00": "font/ttf"}.get(data[:4])
+        if not mime:
+            return {"error": "Choose a single TrueType or OpenType font."}, 400
+        font_id = "upload-" + hashlib.sha256(data).hexdigest()[:32]
+        name = "".join(char for char in Path(asset.filename).stem if char.isprintable()).strip()[:80] or "Uploaded font"
+        with database(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT name FROM fonts WHERE id = ?", (font_id,)).fetchone()
+            if existing:
+                return {"id": font_id, "name": existing["name"]}
+            used = db.execute("SELECT COALESCE(SUM(length(data)), 0) FROM fonts").fetchone()[0]
+            if used + len(data) > FONT_LIBRARY_LIMIT:
+                return {"error": "The font library has reached its 48 MiB limit."}, 413
+            db.execute("INSERT INTO fonts VALUES (?, ?, ?, ?)", (font_id, name, mime, data))
+        return {"id": font_id, "name": name}, 201
 
     return app

@@ -1,6 +1,7 @@
-import { api, paintBackground, placeFrame } from "./common.js";
+import { api, paintBackground, paintText, placeFrame, trackDisplayHeight } from "./common.js";
 
 const display = document.getElementById("display");
+trackDisplayHeight(display);
 let revision;
 const timers = [];
 
@@ -22,6 +23,12 @@ function render(layout) {
     element.className = "frame";
     element.setAttribute("aria-label", frame.name);
     placeFrame(element, frame);
+    if (frame.kind === "text") {
+      element.classList.add("frame--text");
+      const text = element.appendChild(document.createElement("p"));
+      text.className = "frame-text";
+      paintText(text, frame);
+    }
     if (frame.kind === "web" && frame.url) {
       const embed = document.createElement("iframe");
       embed.title = frame.name;
