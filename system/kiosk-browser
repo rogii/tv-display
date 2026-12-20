@@ -2,6 +2,30 @@
 set -euo pipefail
 
 IFS= read -r url </etc/tv-display/kiosk-url
+
+if [[ -n ${RUNTIME_DIRECTORY:-} && -n ${WAYLAND_DISPLAY:-} ]]; then
+    kiosk_pid=$$
+    (
+        mode_file="$RUNTIME_DIRECTORY/hdmi-mode"
+        previous_mode=
+        while kill -0 "$kiosk_pid" 2>/dev/null; do
+            if mode=$(LC_ALL=C timeout 3 wayland-info -i wl_output 2>/dev/null | awk '
+                /^interface:/ { hdmi = 0 }
+                /^[[:space:]]+name: HDMI-/ { hdmi = 1 }
+                /^[[:space:]]+width:/ { width = $2; height = $5 }
+                hdmi && !found && /^[[:space:]]+flags:.*[[:space:]]current/ {
+                    if (width > 0 && height > 0) { print width, height; found = 1 }
+                }
+            ') && [[ $mode != "$previous_mode" ]]; then
+                printf '%s\n' "$mode" >"$mode_file.next"
+                mv -f "$mode_file.next" "$mode_file"
+                previous_mode=$mode
+            fi
+            sleep 5
+        done
+    ) &
+fi
+
 exec /usr/bin/chromium \
     --ozone-platform=wayland \
     --user-data-dir="$HOME/.config/tv-display-chromium" \

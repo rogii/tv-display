@@ -83,7 +83,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
     ca-certificates curl cage chromium chromium-sandbox dbus-user-session \
-    fonts-liberation gunicorn kbd libgl1-mesa-dri libpam-systemd python3-flask python3-pil
+    fonts-liberation gunicorn kbd libgl1-mesa-dri libpam-systemd python3-flask python3-pil wayland-utils
 
 apt_stage=$(mktemp -d)
 trap 'rm -rf -- "$apt_stage"' EXIT

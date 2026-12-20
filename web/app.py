@@ -4,6 +4,7 @@ import io
 import json
 import math
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -28,6 +29,8 @@ ROTATIONS = (0, 90, 180, 270)
 IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_LIBRARY = 512 * 1024 * 1024
+HDMI_MODE = Path("/run/tv-display-kiosk/hdmi-mode")
+DEFAULT_BACKGROUND = {"color": "#080e12", "image": None}
 
 
 class AdminSessionInterface(SecureCookieSessionInterface):
@@ -52,8 +55,33 @@ def database(path):
 
 
 def display_settings(db):
-    row = db.execute("SELECT rotation, revision, frames FROM display WHERE id = 1").fetchone()
-    return {"rotation": row["rotation"], "revision": row["revision"], "frames": json.loads(row["frames"])}
+    row = db.execute("SELECT rotation, revision, frames, background FROM display WHERE id = 1").fetchone()
+    return {"rotation": row["rotation"], "revision": row["revision"], "frames": json.loads(row["frames"]),
+            "background": json.loads(row["background"]) if row["background"] else DEFAULT_BACKGROUND}
+
+
+def screen_size(rotation):
+    try:
+        width, height = (int(value) for value in HDMI_MODE.read_text().split())
+        if width <= 0 or height <= 0:
+            raise ValueError("Invalid HDMI mode")
+        detected = True
+    except (OSError, ValueError):
+        width, height, detected = 1920, 1080, False
+    if rotation in (90, 270):
+        width, height = height, width
+    return dict(width=width, height=height, detected=detected)
+
+
+def validate_background(value, library):
+    if not isinstance(value, dict):
+        raise ValueError("Choose a background color or image.")
+    color, image = value.get("color"), value.get("image")
+    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise ValueError("Choose a valid background color.")
+    if image is not None and (not isinstance(image, str) or image not in library):
+        raise ValueError("Choose an uploaded background image.")
+    return dict(color=color.lower(), image=image)
 
 
 def validate_frames(value, library):
@@ -126,11 +154,14 @@ def create_app():
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 rotation INTEGER NOT NULL, revision INTEGER NOT NULL, frames TEXT NOT NULL
             );
-            INSERT OR IGNORE INTO display VALUES (1, 0, 0, '[]');
+            INSERT OR IGNORE INTO display (id, rotation, revision, frames) VALUES (1, 0, 0, '[]');
             CREATE TABLE IF NOT EXISTS media (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, image BLOB NOT NULL
             );
         """)
+        db.execute("BEGIN IMMEDIATE")
+        if not any(row["name"] == "background" for row in db.execute("PRAGMA table_info(display)")):
+            db.execute("ALTER TABLE display ADD COLUMN background TEXT")
 
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=MAX_UPLOAD + 65536, MAX_FORM_PARTS=8)
@@ -175,8 +206,9 @@ def create_app():
         @app.get("/media/<uuid:media_id>")
         def player_media(media_id):
             with database(db_path) as db:
-                frames = display_settings(db)["frames"]
-            if not any(str(media_id) in frame.get("images", []) for frame in frames):
+                settings = display_settings(db)
+            if (str(media_id) != settings["background"]["image"]
+                    and not any(str(media_id) in frame.get("images", []) for frame in settings["frames"])):
                 abort(404)
             return media_response(str(media_id))
 
@@ -258,13 +290,20 @@ def create_app():
     def status():
         return host_status()
 
+    @app.get("/api/screen")
+    @signed_in
+    def screen():
+        with database(db_path) as db:
+            rotation = db.execute("SELECT rotation FROM display WHERE id = 1").fetchone()["rotation"]
+        return screen_size(rotation)
+
     @app.get("/api/layout")
     @signed_in
     def layout():
         with database(db_path) as db:
             settings = display_settings(db)
             library = db.execute("SELECT id, name FROM media ORDER BY rowid DESC").fetchall()
-        return dict(settings, library=[dict(asset) for asset in library])
+        return dict(settings, screen=screen_size(settings["rotation"]), library=[dict(asset) for asset in library])
 
     @app.put("/api/layout")
     @signed_in
@@ -276,10 +315,14 @@ def create_app():
             library = {row["id"] for row in db.execute("SELECT id FROM media")}
             try:
                 frames = validate_frames(payload.get("frames"), library)
+                background = validate_background(payload["background"], library) if "background" in payload else None
             except (ValueError, AttributeError, TypeError) as error:
                 return {"error": str(error) or "Invalid frame."}, 400
-            updated = db.execute("UPDATE display SET frames = ?, revision = revision + 1 WHERE id = 1 AND revision = ?",
-                                 (json.dumps(frames), payload["revision"]))
+            updated = db.execute(
+                "UPDATE display SET frames = ?, background = COALESCE(?, background), revision = revision + 1 "
+                "WHERE id = 1 AND revision = ?",
+                (json.dumps(frames), json.dumps(background) if background is not None else None, payload["revision"]),
+            )
             if not updated.rowcount:
                 return {"error": "The display changed in another session. Reload before saving."}, 409
             return display_settings(db)

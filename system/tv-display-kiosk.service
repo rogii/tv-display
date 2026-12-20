@@ -9,6 +9,7 @@ StartLimitIntervalSec=0
 
 [Service]
 User=tv-kiosk
+RuntimeDirectory=tv-display-kiosk
 PAMName=tv-display
 Environment=XDG_SESSION_TYPE=wayland
 Environment=WLR_LIBINPUT_NO_DEVICES=1

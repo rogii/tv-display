@@ -24,3 +24,8 @@ export function placeFrame(element, frame) {
     element.style[style] = `${frame[field] / 10}%`;
   }
 }
+
+export function paintBackground(element, background) {
+  element.style.backgroundColor = background.color;
+  element.style.backgroundImage = background.image ? `url("/media/${background.image}")` : "";
+}

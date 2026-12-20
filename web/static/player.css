@@ -3,6 +3,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #display {
   position: absolute; width: 100vw; height: 100vh; left: 50%; top: 50%;
   transform: translate(-50%, -50%) rotate(var(--rotation, 0deg));
+  background-size: cover; background-position: center; background-repeat: no-repeat;
 }
 #display.portrait { width: 100vh; height: 100vw; }
 .frame { position: absolute; overflow: hidden; background: #080e12; }

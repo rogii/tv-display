@@ -22,6 +22,12 @@
       </div>
     </section>
     <aside class="panel inspector">
+      <fieldset id="background-settings" disabled>
+        <legend>Display background</legend>
+        <label>Background color <input type="color" id="background-color"></label>
+        <label>Background image <select id="background-image"></select></label>
+        <label class="upload button">Upload background image <input type="file" id="upload-background" accept="image/jpeg,image/png,image/gif,image/webp"></label>
+      </fieldset>
       <h2>Frame settings</h2>
       <label id="frame-picker-label" hidden>Frame <select id="frame-picker"></select></label>
       <p id="empty-inspector">Select a frame to edit its settings.</p>

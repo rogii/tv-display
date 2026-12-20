@@ -1,4 +1,4 @@
-import { api, placeFrame } from "./common.js";
+import { api, paintBackground, placeFrame } from "./common.js";
 
 const display = document.getElementById("display");
 let revision;
@@ -9,8 +9,10 @@ function render(layout) {
   display.replaceChildren();
   display.classList.toggle("portrait", layout.rotation % 180 !== 0);
   display.style.setProperty("--rotation", `${layout.rotation}deg`);
+  const background = layout.background || { color: "#080e12", image: null };
+  paintBackground(display, background);
 
-  if (!layout.frames.length) {
+  if (!layout.frames.length && !background.image && background.color === "#080e12") {
     const empty = display.appendChild(document.createElement("p"));
     empty.className = "empty";
     empty.textContent = "No content has been published.";

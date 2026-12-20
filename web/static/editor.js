@@ -1,4 +1,4 @@
-import { api, update, placeFrame } from "./common.js";
+import { api, update, paintBackground, placeFrame } from "./common.js";
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas");
@@ -9,6 +9,7 @@ const geometry = [...document.querySelectorAll("[data-geometry]")];
 const frameElements = new Map();
 let frames = [];
 let library = new Map();
+let background;
 let selected = null;
 let revision;
 let dirty = false;
@@ -110,6 +111,20 @@ function renderInspector() {
     renderSlides(frame);
   }
   showGeometry(frame);
+}
+
+function renderBackground() {
+  const picker = byId("background-image");
+  picker.replaceChildren(new Option("Color only", ""));
+  for (const entry of library.values()) picker.add(new Option(entry.name, entry.id));
+  picker.value = background.image || "";
+  byId("background-color").value = background.color;
+  updateBackgroundPreview();
+}
+
+function updateBackgroundPreview() {
+  paintBackground(canvas, background);
+  canvas.classList.toggle("has-background-image", Boolean(background.image));
 }
 
 function updatePreview(element, frame) {
@@ -251,12 +266,23 @@ byId("library").addEventListener("change", (event) => {
   }
 });
 
-byId("upload").addEventListener("change", async (event) => {
-  const input = event.target;
+byId("background-color").addEventListener("input", (event) => {
+  background.color = event.target.value;
+  updateBackgroundPreview();
+  changed();
+});
+
+byId("background-image").addEventListener("change", (event) => {
+  background.image = event.target.value || null;
+  updateBackgroundPreview();
+  changed();
+});
+
+async function uploadImages(input, addImage) {
   const files = [...input.files];
-  const frame = selectedFrame();
   input.value = "";
-  input.disabled = true;
+  if (!files.length || uploading) return;
+  for (const id of ["upload", "upload-background"]) byId(id).disabled = true;
   uploading = true;
   refreshButtons();
   const errors = [];
@@ -267,19 +293,34 @@ byId("upload").addEventListener("change", async (event) => {
       form.set("image", file);
       const asset = await api("/api/media", { method: "POST", body: form });
       library.set(asset.id, asset);
-      if (frames.includes(frame) && frame.images.length < 100) {
-        frame.images.push(asset.id);
-        changed();
-      }
+      addImage(asset.id);
     } catch (error) {
       errors.push(`${file.name}: ${error.message}`);
     }
   }
   uploading = false;
-  input.disabled = false;
+  for (const id of ["upload", "upload-background"]) byId(id).disabled = false;
   refreshButtons();
   refreshSelected();
+  renderBackground();
   notice(errors.join(" ") || (dirty ? "Unpublished changes" : "Images are available in the library."), Boolean(errors.length));
+}
+
+byId("upload").addEventListener("change", (event) => {
+  const frame = selectedFrame();
+  uploadImages(event.target, (id) => {
+    if (frames.includes(frame) && frame.images.length < 100) {
+      frame.images.push(id);
+      changed();
+    }
+  });
+});
+
+byId("upload-background").addEventListener("change", (event) => {
+  uploadImages(event.target, (id) => {
+    background.image = id;
+    changed();
+  });
 });
 
 publish.addEventListener("click", async () => {
@@ -288,11 +329,13 @@ publish.addEventListener("click", async () => {
   editor.inert = true;
   notice("Publishing…");
   try {
-    const saved = await update("/api/layout", { frames, revision });
+    const saved = await update("/api/layout", { frames, revision, background });
     frames = saved.frames;
+    background = saved.background;
     revision = saved.revision;
     dirty = false;
     renderCanvas();
+    renderBackground();
     notice("Layout published.");
   } catch (error) {
     notice(error.message, true);
@@ -306,17 +349,35 @@ window.addEventListener("beforeunload", (event) => {
   if (dirty || uploading) event.preventDefault();
 });
 
+function setScreen({ width, height, detected }) {
+  canvas.style.setProperty("--screen-ratio", width / height);
+  const orientation = width < height ? "Portrait" : "Landscape";
+  byId("orientation").textContent = detected ? `${width} × ${height}` : `${orientation} · TV disconnected`;
+}
+
+async function pollScreen() {
+  try {
+    setScreen(await api("/api/screen"));
+  } catch {
+    // Keep the most recent canvas dimensions through a temporary connection loss.
+  } finally {
+    setTimeout(pollScreen, 5000);
+  }
+}
+
 async function load() {
   try {
     const saved = await api("/api/layout");
     frames = saved.frames;
+    background = saved.background;
     revision = saved.revision;
     library = new Map(saved.library.map((entry) => [entry.id, entry]));
-    const portrait = saved.rotation % 180 !== 0;
-    canvas.classList.toggle("portrait", portrait);
-    byId("orientation").textContent = portrait ? "Portrait" : "Landscape";
+    setScreen(saved.screen);
     renderCanvas();
+    renderBackground();
+    byId("background-settings").disabled = false;
     refreshButtons();
+    setTimeout(pollScreen, 5000);
   } catch (error) {
     notice(error.message, true);
   }

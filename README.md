@@ -31,6 +31,8 @@ Sign in using the account set by `--admin-password`. Overview shows the Pi's upt
 
 On the Content page, add a slideshow or website frame. Drag it to position it and pull its corner to resize it. The position and size fields offer the same controls numerically. A slideshow plays uploaded JPEG, PNG, GIF or WebP images in the selected order. A website frame uses a sandboxed iframe and requires a site that allows embedding. Select **Publish layout** to apply changes to the TV.
 
+The editor locks the canvas to the active HDMI mode and accounts for screen rotation. It uses 16:9 when no TV is detected. Under **Display background**, choose a solid color or upload or select an image to fill the screen behind the frames. Background changes go live when you publish the layout.
+
 The layout and image library are stored in `/var/lib/tv-display/display.sqlite3`. Run `sudo bash install.sh --admin-password` again to change the login.
 
 ## Remote access through Tailscale
