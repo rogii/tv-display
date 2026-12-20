@@ -17,7 +17,7 @@ fail() {
     exit 1
 }
 
-mode=install
+mode='install'
 kiosk_url=
 case "${1:-}" in
     '') [[ $# -eq 0 ]] || fail 'Unexpected arguments. See --help.' ;;
@@ -30,11 +30,11 @@ case "${1:-}" in
         ;;
     --tailscale)
         [[ $# -eq 1 ]] || fail 'Use --tailscale by itself.'
-        mode=tailscale
+        mode='tailscale'
         ;;
     --admin-password)
         [[ $# -eq 1 ]] || fail 'Use --admin-password by itself.'
-        mode=admin
+        mode='admin'
         ;;
     *) fail 'Unexpected arguments. See --help.' ;;
 esac
@@ -61,6 +61,7 @@ configure_tailscale() {
         fail 'Set up the administrator login with sudo bash install.sh --admin-password first.'
     systemctl start tailscaled.service
 
+    local state
     state=$(tailscale status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["BackendState"])')
     if [[ $state != Running ]]; then
         tailscale up --accept-dns=false
