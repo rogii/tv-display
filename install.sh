@@ -110,7 +110,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
     ca-certificates curl cage chromium chromium-sandbox dbus-user-session \
-    fonts-liberation kbd libpam-systemd python3
+    fonts-liberation kbd libgl1-mesa-dri libpam-systemd python3
 
 apt_key=$(mktemp)
 trap 'rm -f -- "$apt_key"' EXIT
