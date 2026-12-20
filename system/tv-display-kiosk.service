@@ -1,0 +1,30 @@
+[Unit]
+Description=TV display Chromium kiosk
+ConditionPathExists=/dev/tty0
+Wants=dbus.socket systemd-logind.service network-online.target
+After=dbus.socket systemd-logind.service systemd-user-sessions.service plymouth-quit-wait.service network-online.target
+Conflicts=getty@tty7.service
+After=getty@tty7.service
+StartLimitIntervalSec=0
+
+[Service]
+User=tv-kiosk
+PAMName=tv-display
+Environment=XDG_SESSION_TYPE=wayland
+Environment=WLR_LIBINPUT_NO_DEVICES=1
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty7
+UtmpMode=user
+ExecStart=/usr/bin/cage -- /usr/local/lib/tv-display/kiosk-browser
+ExecStartPost=+/usr/bin/chvt 7
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

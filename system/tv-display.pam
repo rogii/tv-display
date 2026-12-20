@@ -1,0 +1,4 @@
+# PAM session for the dedicated local kiosk account.
+account required pam_unix.so
+session required pam_unix.so
+session required pam_systemd.so

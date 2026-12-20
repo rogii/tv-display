@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+IFS= read -r url </etc/tv-display/kiosk-url
+exec /usr/bin/chromium \
+    --ozone-platform=wayland \
+    --user-data-dir="$HOME/.config/tv-display-chromium" \
+    --password-store=basic \
+    --no-first-run \
+    --no-default-browser-check \
+    --noerrdialogs \
+    --disable-session-crashed-bubble \
+    --kiosk -- "$url"
