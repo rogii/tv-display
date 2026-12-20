@@ -5,17 +5,32 @@ Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with a Cloudflare Tunnel for
 ## Install on the Pi
 
 1. In Raspberry Pi Imager, choose **Raspberry Pi OS Lite (64-bit)** based on Debian Trixie. Set a hostname, configure 2.4 GHz Wi-Fi and enable SSH with your public key.
-2. Boot with the TV connected over HDMI. Sign in with SSH and run the commands below, substituting the page you want to display.
+2. Boot with the TV connected over HDMI. Sign in with SSH and run the commands below.
 
    ```sh
    sudo apt-get update
    sudo apt-get install -y --no-install-recommends git
    git clone https://github.com/rogii/tv-display.git
    cd tv-display
-   sudo bash install.sh --url 'https://example.com/'
+   sudo bash install.sh
+   sudo bash install.sh --admin-password
    ```
 
-The kiosk starts immediately and at boot. Omit `--url` to install with a blank screen, or run the same command with a new URL to change what the TV displays. The URL is stored in `/etc/tv-display/kiosk-url`. Use a URL without embedded credentials.
+The kiosk starts immediately and at boot. A fresh install opens the local display at `http://127.0.0.1:8080/`. To point it directly at a different site, pass `--url 'https://example.com/'`. Updates retain an existing kiosk URL unless you pass `--url`.
+
+## Admin and content
+
+The admin app listens on `127.0.0.1:8081`. For local administration from another computer, open an SSH forward, then visit [localhost:8081](http://localhost:8081/).
+
+```sh
+ssh -N -L 8081:127.0.0.1:8081 your-user@your-pi.local
+```
+
+Sign in using the account set by `--admin-password`. Overview shows the Pi's uptime, memory and disk usage. Choose 0°, 90°, 180° or 270° to rotate the local playback page.
+
+On the Content page, add a slideshow or website frame. Drag it to position it and pull its corner to resize it. The position and size fields offer the same controls numerically. A slideshow plays uploaded JPEG, PNG, GIF or WebP images in the selected order. A website frame uses a sandboxed iframe and requires a site that allows embedding. Select **Publish layout** to apply changes to the TV.
+
+The layout and image library are stored in `/var/lib/tv-display/display.sqlite3`. Run `sudo bash install.sh --admin-password` again to change the login.
 
 ## Remote access through Cloudflare
 
@@ -37,6 +52,7 @@ Once Cloudflare reports a healthy connector, open both hostnames in a fresh brow
 ```sh
 systemctl status tv-display-kiosk.service
 sudo journalctl -b -u tv-display-kiosk.service
+systemctl status tv-display-player.service tv-display-admin.service
 systemctl status tv-display-tunnel.service
 sudo journalctl -b -u tv-display-tunnel.service
 ```

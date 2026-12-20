@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='dashboard.js') }}"></script>{% endblock %}
+{% block content %}
+<main class="workspace dashboard">
+  <div class="page-heading">
+    <div><h1>Overview</h1><p id="hostname">Connecting to the display…</p></div>
+    <a class="button primary" href="{{ url_for('content') }}">Edit content <span aria-hidden="true">→</span></a>
+  </div>
+  <div class="metrics">
+    <section class="panel metric"><h2>Uptime</h2><p class="reading" id="uptime">—</p></section>
+    <section class="panel metric"><h2>Memory</h2><p class="reading" id="memory-used">—</p><progress id="memory-progress" aria-label="Memory used" max="100"></progress><p id="memory-total"></p></section>
+    <section class="panel metric"><h2>Disk</h2><p class="reading" id="disk-used">—</p><progress id="disk-progress" aria-label="Disk space used" max="100"></progress><p id="disk-free"></p></section>
+  </div>
+  <section class="panel rotation-panel">
+    <h2>Screen rotation</h2>
+    <div id="rotations" class="rotation-options" aria-label="Screen rotation">
+      {% for angle in (0, 90, 180, 270) %}
+      <button type="button" value="{{ angle }}" aria-pressed="false" disabled><span class="rotation-icon" style="--angle: {{ angle }}deg" aria-hidden="true">↑</span>{{ angle }}°</button>
+      {% endfor %}
+    </div>
+    <p class="notice" role="status" id="notice"></p>
+  </section>
+</main>
+{% endblock %}

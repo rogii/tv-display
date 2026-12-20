@@ -1,0 +1,21 @@
+[Unit]
+Description=TV Display playback server
+Before=tv-display-kiosk.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=tv-display
+StateDirectory=tv-display
+StateDirectoryMode=0750
+WorkingDirectory=/usr/local/lib/tv-display/web
+Environment=TV_DISPLAY_ROLE=player
+ExecStart=/usr/bin/gunicorn --bind 127.0.0.1:8080 --workers 1 --threads 2 'app:create_app()'
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
