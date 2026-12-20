@@ -1,6 +1,6 @@
 # TV display
 
-Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with a Cloudflare Tunnel for remote access. The installer uses Raspberry Pi OS Lite, Cage and Chromium.
+Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with private remote administration through Tailscale Serve. The installer uses Raspberry Pi OS Lite, Cage and Chromium.
 
 ## Install on the Pi
 
@@ -14,6 +14,7 @@ Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with a Cloudflare Tunnel for
    cd tv-display
    sudo bash install.sh
    sudo bash install.sh --admin-password
+   sudo bash install.sh --tailscale
    ```
 
 The kiosk starts immediately and at boot. A fresh install opens the local display at `http://127.0.0.1:8080/`. To point it directly at a different site, pass `--url 'https://example.com/'`. Updates retain an existing kiosk URL unless you pass `--url`.
@@ -32,20 +33,15 @@ On the Content page, add a slideshow or website frame. Drag it to position it an
 
 The layout and image library are stored in `/var/lib/tv-display/display.sqlite3`. Run `sudo bash install.sh --admin-password` again to change the login.
 
-## Remote access through Cloudflare
+## Remote access through Tailscale
 
-The kiosk loads the display service directly. If it runs on the Pi, use its loopback URL, such as `http://127.0.0.1:8080/`. On the Pi, bind both web services to loopback so the connector can reach them and they stay off the LAN.
-
-1. In Cloudflare Zero Trust, create self-hosted **Access** applications for the admin and display debug hostnames. Give both an Allow policy limited to the administrators who need access.
-2. Create a **remotely managed Cloudflare Tunnel**. Add one published application route for each Access hostname, pointing to its own local HTTP origin. For example, use `http://127.0.0.1:8081` for the admin service and `http://127.0.0.1:8080` for the display service. Enable **Protect with Access** for each route using its Access application. [Cloudflare's self-hosted application instructions](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
-
-On an interactive first install, enter the Tunnel ID from the Cloudflare dashboard or press Enter to configure it later. The installer then prompts for the matching tunnel token with input hidden. It stores the token in a root-only file, passes it through a systemd credential, and enables the connector service at boot. To configure the tunnel later or rotate its token, run the command below. [Cloudflare's tunnel token instructions](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/)
+Create a Tailscale account and join its tailnet from the computer or phone you use for administration. On the Pi, run the command below. If Tailscale prints a sign-in link, open it and approve the Pi in the same tailnet. If it asks you to enable HTTPS certificates, approve HTTPS for Serve. [Tailscale quickstart](https://tailscale.com/docs/how-to/quickstart) · [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 
 ```sh
-sudo bash install.sh --tunnel
+sudo bash install.sh --tailscale
 ```
 
-Once Cloudflare reports a healthy connector, open both hostnames in a fresh browser session from outside the Pi's network. Each should require Cloudflare Access sign-in. After signing in, check that each hostname opens its intended service and that the TV can still load the local display URL on its own.
+Open the printed HTTPS address from a device connected to your tailnet, then use the admin login you created on the Pi. Serve proxies only the admin app at `127.0.0.1:8081` and resumes after reboot. The TV loads the display directly on the Pi. To verify remote access, switch your admin device to a different network, keep Tailscale connected, and sign in at the same HTTPS address.
 
 ## Check the services
 
@@ -53,10 +49,11 @@ Once Cloudflare reports a healthy connector, open both hostnames in a fresh brow
 systemctl status tv-display-kiosk.service
 sudo journalctl -b -u tv-display-kiosk.service
 systemctl status tv-display-player.service tv-display-admin.service
-systemctl status tv-display-tunnel.service
-sudo journalctl -b -u tv-display-tunnel.service
+systemctl status tailscaled.service
+tailscale status
+sudo tailscale serve status
 ```
 
-After installation, reboot once and check that the TV returns to the configured page and Cloudflare reconnects.
+After installation, reboot once and check that the TV returns to the configured page and the Tailscale address still opens the admin login.
 
 Submit changes to `main` through a pull request.

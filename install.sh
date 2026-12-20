@@ -4,8 +4,8 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
-  sudo bash install.sh [--url URL]    Install or update the kiosk and cloudflared
-  sudo bash install.sh --tunnel      Configure or rotate the Cloudflare Tunnel credential
+  sudo bash install.sh [--url URL]    Install or update the kiosk and Tailscale
+  sudo bash install.sh --tailscale   Connect the Pi and serve the admin page privately
   sudo bash install.sh --admin-password  Set or reset the administrator login
 
 The kiosk starts on HDMI. A fresh install without --url opens the local display.
@@ -28,9 +28,9 @@ case "${1:-}" in
         url_pattern='^https?://[^/[:space:][:cntrl:]]+[^[:space:][:cntrl:]]*$'
         [[ $kiosk_url =~ $url_pattern ]] || fail 'Use an HTTP or HTTPS URL without whitespace.'
         ;;
-    --tunnel)
-        [[ $# -eq 1 ]] || fail 'Use --tunnel by itself.'
-        mode=tunnel
+    --tailscale)
+        [[ $# -eq 1 ]] || fail 'Use --tailscale by itself.'
+        mode=tailscale
         ;;
     --admin-password)
         [[ $# -eq 1 ]] || fail 'Use --admin-password by itself.'
@@ -55,64 +55,21 @@ configure_admin() {
     systemctl restart tv-display-admin.service
 }
 
-configure_tunnel() (
-    set +x
-    systemctl cat tv-display-tunnel.service >/dev/null 2>&1 ||
-        fail 'Install the kiosk and cloudflared first.'
-    if systemctl is-active --quiet cloudflared.service; then
-        fail 'A separate cloudflared service is already running on this Pi.'
+configure_tailscale() {
+    command -v tailscale >/dev/null || fail 'Run the installer first.'
+    systemctl is-active --quiet tv-display-admin.service ||
+        fail 'Set up the administrator login with sudo bash install.sh --admin-password first.'
+    systemctl start tailscaled.service
+
+    state=$(tailscale status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["BackendState"])')
+    if [[ $state != Running ]]; then
+        tailscale up --accept-dns=false
     fi
+    tailscale serve --bg --yes http://127.0.0.1:8081
+}
 
-    [[ -t 0 ]] || fail 'Open an interactive terminal to configure the tunnel.'
-    if [[ ${1:-} == optional ]]; then
-        printf 'Cloudflare Tunnel ID (Enter to configure later): ' >&2
-        IFS= read -r tunnel_id || return 0
-        [[ -n $tunnel_id ]] || return 0
-    else
-        printf 'Cloudflare Tunnel ID: ' >&2
-        IFS= read -r tunnel_id || fail 'Enter the tunnel ID in the terminal.'
-    fi
-    uuid_pattern='^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$'
-    [[ $tunnel_id =~ $uuid_pattern ]] || fail 'Use the tunnel UUID from the Cloudflare dashboard.'
-
-    terminal_state=$(stty -g)
-    trap 'stty "$terminal_state"' EXIT
-    trap 'exit 1' HUP INT TERM
-    stty -echo
-    printf 'Cloudflare Tunnel token: ' >&2
-    IFS= read -r token || fail 'Enter the token in the terminal.'
-    stty "$terminal_state"
-    printf '\n' >&2
-    trap - EXIT HUP INT TERM
-    # Match the tunnel UUID in cloudflared's standard base64-encoded JSON token.
-    printf '%s' "$token" | python3 -c '
-import base64
-import json
-import sys
-import uuid
-
-try:
-    credentials = json.loads(base64.b64decode(sys.stdin.buffer.read(), validate=True))
-    matches = uuid.UUID(credentials["t"]) == uuid.UUID(sys.argv[1])
-except (KeyError, TypeError, ValueError, AttributeError):
-    matches = False
-sys.exit(0 if matches else 1)
-' "$tunnel_id" || fail 'The token is invalid or belongs to a different tunnel.'
-
-    umask 077
-    token_file=$(mktemp "$config_dir/.tunnel-token.XXXXXX")
-    trap 'rm -f -- "$token_file"' EXIT
-    printf '%s\n' "$token" >"$token_file"
-    unset token
-    mv -fT -- "$token_file" "$config_dir/tunnel-token"
-    systemctl enable tv-display-tunnel.service
-    systemctl restart tv-display-tunnel.service
-    printf 'Enabled the Cloudflare Tunnel connector for %s.\n' "$tunnel_id"
-    printf '%s\n' 'Check tunnel registration in Cloudflare or with journalctl -u tv-display-tunnel.service.'
-)
-
-if [[ $mode == tunnel ]]; then
-    configure_tunnel
+if [[ $mode == tailscale ]]; then
+    configure_tailscale
     exit
 fi
 if [[ $mode == admin ]]; then
@@ -127,15 +84,18 @@ apt-get install -y --no-install-recommends \
     ca-certificates curl cage chromium chromium-sandbox dbus-user-session \
     fonts-liberation gunicorn kbd libgl1-mesa-dri libpam-systemd python3-flask python3-pil
 
-apt_key=$(mktemp)
-trap 'rm -f -- "$apt_key"' EXIT
+apt_stage=$(mktemp -d)
+trap 'rm -rf -- "$apt_stage"' EXIT
+tailscale_repo=https://pkgs.tailscale.com/stable/debian
 curl --fail --silent --show-error --location --retry 3 \
-    https://pkg.cloudflare.com/cloudflare-main.gpg -o "$apt_key"
-install -m 0644 "$apt_key" /usr/share/keyrings/cloudflare-main.gpg
-printf '%s\n' 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' \
-    >/etc/apt/sources.list.d/cloudflared.list
+    "$tailscale_repo/trixie.noarmor.gpg" -o "$apt_stage/tailscale.gpg"
+curl --fail --silent --show-error --location --retry 3 \
+    "$tailscale_repo/trixie.tailscale-keyring.list" -o "$apt_stage/tailscale.list"
+install -m 0644 "$apt_stage/tailscale.gpg" /usr/share/keyrings/tailscale-archive-keyring.gpg
+install -m 0644 "$apt_stage/tailscale.list" /etc/apt/sources.list.d/tailscale.list
 apt-get update
-apt-get install -y --no-install-recommends cloudflared
+apt-get install -y --no-install-recommends tailscale
+systemctl enable --now tailscaled.service
 
 if ! id tv-kiosk >/dev/null 2>&1; then
     useradd --create-home --user-group --shell /usr/sbin/nologin tv-kiosk
@@ -166,10 +126,4 @@ if [[ -f $config_dir/admin-auth.json ]]; then
 else
     printf '%s\n' 'Run sudo bash install.sh --admin-password to create the administrator login.'
 fi
-if [[ -s $config_dir/tunnel-token ]]; then
-    systemctl try-restart tv-display-tunnel.service
-elif [[ -t 0 ]]; then
-    configure_tunnel optional
-else
-    printf '%s\n' 'Run sudo bash install.sh --tunnel when the Cloudflare Tunnel token is ready.'
-fi
+printf '%s\n' 'Run sudo bash install.sh --tailscale to enable private remote access to the admin page.'
