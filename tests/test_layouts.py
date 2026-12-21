@@ -57,7 +57,7 @@ class LayoutTests(unittest.TestCase):
         Image.new("RGB", (4, 3)).save(slide, "JPEG")
         jpeg = self.upload(source, slide.getvalue(), "picture.jpg")
         text = frame("text", text="{{hostname}} / {{version}}", font=uploaded_font or "sans",
-                     size=55, color="#ffffff")
+                     size=55, color="#ffffff", opacity=85, background_color="#123456", background_opacity=45)
         icon = frame("image", image=image, fit="contain")
         icon.update(w=25, h=30, angle=45)
         layout = dict(rotation=90, background=dict(color="#080e12", image=backdrop),

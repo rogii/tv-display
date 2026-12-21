@@ -188,6 +188,17 @@ def validate_frames(value, library, fonts):
         if type(angle) is not int or not -180 <= angle <= 180:
             raise ValueError("Choose a frame rotation between −180° and 180°.")
         clean = dict(id=frame_id, name=name.strip(), x=x, y=y, w=width, h=height, kind=kind, angle=angle)
+        for field in ("opacity", "background_opacity"):
+            if field in frame:
+                amount = frame[field]
+                if type(amount) is not int or not 0 <= amount <= 100:
+                    raise ValueError("Choose an opacity between 0% and 100%.")
+                clean[field] = amount
+        if "background_color" in frame:
+            color = frame["background_color"]
+            if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("Choose a valid frame background color.")
+            clean["background_color"] = color.lower()
         if kind == "slideshow":
             images = frame.get("images")
             seconds = frame.get("seconds")

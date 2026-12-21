@@ -49,6 +49,11 @@
       <section id="settings" hidden aria-label="Selected frame">
         <label>Frame name <input id="frame-name" maxlength="80"></label>
         <label>Rotation (°) <input type="number" id="frame-angle" min="-180" max="180" step="1"></label>
+        <label>Frame opacity (%) <input type="number" id="frame-opacity" min="0" max="100" step="1"></label>
+        <div class="fields">
+          <label>Frame background color <input type="color" id="frame-background-color"></label>
+          <label>Background opacity (%) <input type="number" id="frame-background-opacity" min="0" max="100" step="1"></label>
+        </div>
         <div class="fields">
           <button type="button" id="bring-front">Bring to front</button>
           <button type="button" id="send-back">Send to back</button>

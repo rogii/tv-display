@@ -172,6 +172,9 @@ function renderInspector() {
   }
   byId("frame-name").value = frame.name;
   byId("frame-angle").value = frame.angle || 0;
+  byId("frame-opacity").value = frame.opacity ?? 100;
+  byId("frame-background-color").value = frame.background_color ?? (frame.kind === "calendar" ? "#10191d" : "#080e12");
+  byId("frame-background-opacity").value = frame.background_opacity ?? (["text", "image"].includes(frame.kind) ? 0 : 100);
   byId("image-settings").hidden = frame.kind !== "image";
   byId("web-settings").hidden = frame.kind !== "web";
   byId("slide-settings").hidden = frame.kind !== "slideshow";
@@ -389,6 +392,7 @@ for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"]
   ["slide-seconds", "seconds", true], ["slide-fit", "fit"], ["frame-text", "text"],
   ["web-refresh", "refresh", true], ["image-fit", "fit"], ["image-library", "image"],
   ["text-font", "font"], ["text-color", "color"], ["calendar-days", "days", true],
+  ["frame-background-color", "background_color"],
   ["calendar-limit", "limit", true], ["calendar-minutes", "minutes", true], ["calendar-timezone", "timezone"]]) {
   byId(id).addEventListener("input", (event) => {
     const frame = selectedFrame();
@@ -400,7 +404,8 @@ for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"]
   });
 }
 
-for (const [id, field, scale] of [["frame-angle", "angle", 1], ["text-size", "size", 10]]) {
+for (const [id, field, scale] of [["frame-angle", "angle", 1], ["text-size", "size", 10],
+  ["frame-opacity", "opacity", 1], ["frame-background-opacity", "background_opacity", 1]]) {
   const input = byId(id);
   input.addEventListener("input", () => {
     if (!Number.isFinite(input.valueAsNumber)) return;

@@ -28,6 +28,16 @@ export function placeFrame(element, frame) {
     element.style[style] = `${frame[field] / 10}%`;
   }
   element.style.transform = frame.angle ? `rotate(${frame.angle}deg)` : "";
+  element.style.opacity = (frame.opacity ?? 100) / 100;
+  if (frame.background_color !== undefined || frame.background_opacity !== undefined) {
+    const color = frame.background_color ?? (frame.kind === "calendar" ? "#10191d" : "#080e12");
+    const defaultOpacity = ["text", "image"].includes(frame.kind) ? 0 : 100;
+    const alpha = (frame.background_opacity ?? defaultOpacity) / 100;
+    const rgb = [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16));
+    element.style.backgroundColor = `rgba(${rgb.join(", ")}, ${alpha})`;
+  } else {
+    element.style.backgroundColor = "";
+  }
 }
 
 export function trackDisplayHeight(element) {
