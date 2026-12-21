@@ -230,3 +230,22 @@ class LayoutTests(unittest.TestCase):
         response = admin.put("/api/layout", headers=CSRF, json=dict(revision=0, frames=[old_frame]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["frames"][0]["refresh"], 0)
+
+    def test_rotation_preserves_frame_proportions_and_angle(self):
+        admin, player = self.make_display()
+        text = frame("text", text="Hello", font="sans", size=55, color="#ffffff")
+        text.update(x=-100, y=250, w=450, h=400, angle=30)
+        with patch("app.HDMI_MODE") as mode:
+            mode.read_text.return_value = "1920 1080"
+            response = admin.put("/api/layout", headers=CSRF, json=dict(revision=0, rotation=0, frames=[text]))
+            self.assertEqual(response.status_code, 200)
+            rotated = admin.put("/api/rotation", headers=CSRF, json={"rotation": 90})
+            self.assertEqual(rotated.status_code, 200)
+            result = rotated.json["frames"][0]
+            self.assertEqual((result["w"], result["h"]), (800, 225))
+            self.assertEqual((result["x"], result["y"], result["angle"]), (-100, 250, 30))
+            self.assertEqual(player.get("/api/display").json["frames"], [result])
+            same = admin.put("/api/rotation", headers=CSRF, json={"rotation": 90})
+            self.assertEqual(same.json["revision"], rotated.json["revision"])
+            restored = admin.put("/api/rotation", headers=CSRF, json={"rotation": 0})
+            self.assertEqual(restored.json["frames"], [text])
