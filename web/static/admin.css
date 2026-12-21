@@ -62,6 +62,14 @@ progress { display: block; width: 100%; height: .45rem; margin: .55rem 0; accent
 .error { color: var(--warning); }
 .editor-notice:not(:empty) { margin: -.65rem 0 .75rem; }
 .editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 21rem); gap: 1rem; align-items: start; }
+.layout-files {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: end; gap: .55rem;
+  padding: .8rem;
+}
+.layout-files label { min-width: 0; }
+.layout-files select { min-width: 9rem; }
+.layout-files .upload { width: auto; }
+.upload:has(input:disabled) { opacity: .48; cursor: default; }
 .studio { overflow: hidden; }
 .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .8rem; border-bottom: 1px solid var(--line); }
 .orientation { margin-left: auto; color: var(--muted); }
@@ -82,7 +90,7 @@ progress { display: block; width: 100%; height: .45rem; margin: .55rem 0; accent
 .frame[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: -2px; border-color: var(--accent); }
 .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; pointer-events: none; }
 .frame-name { background: #10191dec; border-radius: .24rem; max-width: calc(100% - .5rem); padding: .1rem .42rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
-.frame--text { background: transparent; }
+.frame--text, .frame--image { background: transparent; }
 .frame--text .frame-name { position: absolute; top: .15rem; left: .15rem; font-size: .7rem; }
 .frame-text {
   display: grid; place-items: center; width: 100%; max-height: 100%; overflow: hidden;
@@ -106,12 +114,12 @@ label input, label select, label textarea {
   border: 1px solid var(--line); padding: .53rem .65rem; font-weight: 450;
 }
 #settings { display: grid; gap: .95rem; margin-top: .9rem; }
-#slide-settings, #text-settings { display: grid; gap: .62rem; }
+#slide-settings, #text-settings, #image-settings, #web-settings { display: grid; gap: .62rem; }
 #text-color { height: 2.4rem; width: 4.5rem; padding: .2rem; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 fieldset { margin: 0; border: 1px solid var(--line); padding: .65rem; border-radius: .45rem; }
 legend, .hint { color: var(--muted); font-size: .8rem; }
-#web-settings .hint { margin-top: .4rem; }
+#insert-field { align-self: end; }
 .upload { position: relative; width: 100%; overflow: hidden; }
 .upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .upload:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }

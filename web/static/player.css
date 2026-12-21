@@ -10,6 +10,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #display.portrait { width: 100vh; height: 100vw; }
 .frame { position: absolute; overflow: hidden; background: #080e12; }
 .frame img, .frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.frame--image { background: transparent; }
 .frame--text { background: transparent; display: grid; place-items: center; }
 .frame-text {
   width: 100%; max-height: 100%; overflow: hidden; margin: 0;

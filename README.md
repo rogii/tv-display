@@ -87,13 +87,17 @@ ssh -N -L 8081:127.0.0.1:8081 your-user@your-pi.local
 
 Sign in using the account set by `--admin-password`. Overview shows the Pi's uptime, memory and disk usage. Choose 0°, 90°, 180° or 270° to rotate the local playback page.
 
-On the Content page, add a slideshow or website frame. Drag it to position it and pull its corner to resize it. The position and size fields offer the same controls numerically. A slideshow plays uploaded JPEG, PNG, GIF or WebP images in the selected order. A website frame uses a sandboxed iframe and requires a site that allows embedding. Select **Publish layout** to apply changes to the TV.
+On **Content**, add an image, slideshow, website or text frame. Drag frames to position them and use the corner handle to resize them. Use the round handle to rotate a frame. The inspector also has numeric controls. Use **Bring to front** and **Send to back** to arrange overlapping frames. The frame picker lists them from front to back so you can select a covered frame.
 
-Drag the rotation handle on a selected frame or enter **Rotation (°)** in Frame settings. Use **Text** to add a caption or message, pick a font and text color, and set the font size as a percentage of the display height. **Upload font** adds a TTF, OTF, WOFF or WOFF2 font to the library after validation on the Pi.
+Upload SVG, PNG, JPEG, GIF or WebP images. SVG artwork should be self-contained. Choose **Fit** to show the full image or **Fill** to cover the frame. Slideshows play images in the selected order. A website frame uses a sandboxed iframe and requires a site that allows embedding. Set its refresh interval to 0 to disable the timer or 5–86,400 seconds for automatic reloads.
 
-The editor locks the canvas to the active HDMI mode and accounts for screen rotation. It uses 16:9 when no TV is detected. Under **Display background**, choose a solid color or upload or select an image to fill the screen behind the frames. Background changes go live when you publish the layout.
+Text frames support font, size and color controls. **Upload font** adds a TTF, OTF, WOFF or WOFF2 font to the library after validation on the Pi. Use **System field** and **Insert field** to place the installed software version, hostname, primary IP address, uptime or HDMI resolution in text. The player resolves these fields on the Pi displaying the layout.
 
-The layout and image library are stored in `/var/lib/tv-display/display.sqlite3`. Run `sudo bash install.sh --admin-password` again to change the login.
+The editor uses the active HDMI mode and applies screen rotation to the canvas proportions. It uses 16:9 when no TV is detected. Under **Display background**, choose a solid color or an image behind the frames.
+
+Enter a name and choose **Save layout** to keep an editable copy on the Pi. Select it from **Saved layout** and choose **Restore** to load it into the editor. **Export ZIP** packages the current editor layout, including its rotation and all referenced uploaded images and fonts. Choose **Import ZIP** on another Pi to load the layout and its assets. Built-in fonts are installed with the app, and website frames keep their URLs. Choose **Publish layout** to apply any edited, restored or imported layout to the TV.
+
+Published and saved layouts, images and uploaded fonts are stored in `/var/lib/tv-display/display.sqlite3`. Run `sudo bash install.sh --admin-password` again to change the login.
 
 ## Remote access through Tailscale
 

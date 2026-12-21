@@ -1,4 +1,4 @@
-export async function api(path, options = {}) {
+export async function request(path, options = {}) {
   const headers = new Headers(options.headers);
   if (options.method) {
     headers.set("X-CSRF-Token", document.querySelector('meta[name="csrf-token"]').content);
@@ -8,7 +8,11 @@ export async function api(path, options = {}) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error || "The display could not complete that request.");
   }
-  return response.json();
+  return response;
+}
+
+export async function api(path, options) {
+  return (await request(path, options)).json();
 }
 
 export function update(path, data) {
@@ -34,14 +38,20 @@ export function trackDisplayHeight(element) {
 
 const requestedFonts = new Set();
 
-export function paintText(element, frame) {
+export function expandSystemFields(text, system) {
+  return text.replace(/\{\{([a-z_]+)\}\}/g, (token, key) =>
+    Object.hasOwn(system, key) ? system[key] : token);
+}
+
+export function paintText(element, frame, system) {
   const family = `tv-display-${frame.font}`;
   if (!requestedFonts.has(frame.font)) {
     requestedFonts.add(frame.font);
     const font = new FontFace(family, `url("/fonts/${encodeURIComponent(frame.font)}")`);
     font.load().then((loaded) => document.fonts.add(loaded)).catch(() => requestedFonts.delete(frame.font));
   }
-  element.textContent = frame.text;
+  const text = expandSystemFields(frame.text, system);
+  if (element.textContent !== text) element.textContent = text;
   element.style.fontFamily = `${family}, sans-serif`;
   element.style.fontSize = `calc(var(--display-height, 400px) * ${frame.size / 1000})`;
   element.style.color = frame.color;

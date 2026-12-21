@@ -7,11 +7,13 @@ if (new URLSearchParams(location.search).get("hide_cursor") === "1") {
 const display = document.getElementById("display");
 trackDisplayHeight(display);
 let revision;
+const renderedText = [];
 const timers = [];
 
 function render(layout) {
   for (const timer of timers.splice(0)) clearInterval(timer);
   display.replaceChildren();
+  renderedText.length = 0;
   display.classList.toggle("portrait", layout.rotation % 180 !== 0);
   display.style.setProperty("--rotation", `${layout.rotation}deg`);
   const background = layout.background || { color: "#080e12", image: null };
@@ -31,15 +33,28 @@ function render(layout) {
       element.classList.add("frame--text");
       const text = element.appendChild(document.createElement("p"));
       text.className = "frame-text";
-      paintText(text, frame);
+      renderedText.push([text, frame]);
     }
     if (frame.kind === "web" && frame.url) {
-      const embed = document.createElement("iframe");
-      embed.title = frame.name;
-      embed.sandbox = "allow-scripts";
-      embed.referrerPolicy = "no-referrer";
-      embed.src = frame.url;
-      element.append(embed);
+      const load = () => {
+        const embed = document.createElement("iframe");
+        embed.title = frame.name;
+        embed.sandbox = "allow-scripts";
+        embed.referrerPolicy = "no-referrer";
+        embed.src = frame.url;
+        element.replaceChildren(embed);
+      };
+      load();
+      if (frame.refresh > 0) timers.push(setInterval(load, frame.refresh * 1000));
+    }
+    if (frame.kind === "image") {
+      element.classList.add("frame--image");
+      if (frame.image) {
+        const image = element.appendChild(document.createElement("img"));
+        image.alt = frame.name;
+        image.style.objectFit = frame.fit;
+        image.src = `/media/${frame.image}`;
+      }
     }
     if (frame.kind === "slideshow" && frame.images.length) {
       const image = element.appendChild(document.createElement("img"));
@@ -60,6 +75,7 @@ async function refresh() {
       render(layout);
       revision = layout.revision;
     }
+    for (const [element, frame] of renderedText) paintText(element, frame, layout.system || {});
   } catch {
     if (revision === undefined) display.textContent = "Waiting for the display service…";
   } finally {
