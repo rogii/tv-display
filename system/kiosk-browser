@@ -29,6 +29,11 @@ if [[ -n ${RUNTIME_DIRECTORY:-} && -n ${WAYLAND_DISPLAY:-} ]]; then
     ) &
 fi
 
+if [[ -x /usr/bin/cog ]]; then
+    exec /usr/bin/setpriv --inh-caps=-all --ambient-caps=-all -- \
+        /usr/bin/cog --platform=wl --webprocess-failure=exit "$url"
+fi
+
 exec /usr/bin/chromium \
     --ozone-platform=wayland \
     --user-data-dir="$HOME/.config/tv-display-chromium" \

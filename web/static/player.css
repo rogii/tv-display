@@ -5,14 +5,29 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #display {
   position: absolute; width: 100vw; height: 100vh; left: 50%; top: 50%;
   transform: translate(-50%, -50%) rotate(var(--rotation, 0deg));
-  background-size: cover; background-position: center; background-repeat: no-repeat;
+  overflow: hidden; background-size: cover; background-position: center; background-repeat: no-repeat;
 }
 #display.portrait { width: 100vh; height: 100vw; }
 .frame { position: absolute; overflow: hidden; background: #080e12; }
 .frame img, .frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.frame--image { background: transparent; }
 .frame--text { background: transparent; display: grid; place-items: center; }
 .frame-text {
   width: 100%; max-height: 100%; overflow: hidden; margin: 0;
   white-space: pre-wrap; overflow-wrap: anywhere; text-align: center; line-height: 1.15;
 }
 .empty { display: grid; place-items: center; height: 100%; margin: 0; color: #b6c8c8; font: 500 3vmin system-ui, sans-serif; }
+
+
+.frame--calendar {
+  padding: .8em; color: #eef7f4; background: #10191d;
+  font: 500 clamp(12px, calc(var(--display-height, 400px) * .022), 36px)/1.3 system-ui, sans-serif;
+}
+.frame--calendar h2 { margin: 0 0 .45em; font-size: 1.2em; }
+.calendar-agenda ol { display: grid; gap: .35em; margin: 0; padding: 0; list-style: none; }
+.calendar-agenda li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: .5em; align-items: baseline;
+}
+.calendar-agenda time, .calendar-agenda li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.calendar-agenda time, .calendar-status { color: #a7bdb9; font-size: .75em; }
+.calendar-status { margin: .55em 0 0; }

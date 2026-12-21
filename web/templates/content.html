@@ -9,16 +9,27 @@
   </div>
   <p class="notice editor-notice" id="notice" role="status"></p>
   <div class="editor">
+    <section class="panel layout-files" aria-label="Save, restore and transfer layouts">
+      <label>Layout name <input id="layout-name" maxlength="80"></label>
+      <button type="button" id="save-layout" disabled>Save layout</button>
+      <label>Saved layout <select id="saved-layout" disabled></select></label>
+      <button type="button" id="restore-layout" disabled>Restore</button>
+      <button type="button" id="export-layout" disabled>Export ZIP</button>
+      <button type="button" id="open-files" disabled>File browser</button>
+      <label class="upload button">Import ZIP <input type="file" id="import-layout" accept=".zip,application/zip" disabled></label>
+    </section>
     <section class="panel studio" aria-label="Display canvas">
       <div class="toolbar">
+        <button type="button" data-add="image" disabled>＋ Image</button>
         <button type="button" data-add="slideshow" disabled>＋ Slideshow</button>
         <button type="button" data-add="web" disabled>＋ Website</button>
+        <button type="button" data-add="calendar" disabled>＋ Calendar</button>
         <button type="button" data-add="text" disabled>＋ Text</button>
         <span id="orientation" class="orientation"></span>
       </div>
       <div class="canvas-wrap">
-        <div id="canvas" class="canvas" aria-label="Display layout">
-          <p id="empty-canvas">Add a slideshow, website or text frame to start.</p>
+        <div id="canvas" class="canvas" aria-label="Display layout" data-frame-limit="{{ frame_limit }}">
+          <p id="empty-canvas">Add a frame to start.</p>
         </div>
       </div>
     </section>
@@ -27,17 +38,36 @@
         <legend>Display background</legend>
         <label>Background color <input type="color" id="background-color"></label>
         <label>Background image <select id="background-image"></select></label>
-        <label class="upload button">Upload background image <input type="file" id="upload-background" accept="image/jpeg,image/png,image/gif,image/webp"></label>
+        <label class="upload button">Upload background image <input type="file" id="upload-background" accept=".svg,image/jpeg,image/png,image/gif,image/webp"></label>
       </fieldset>
       <h2>Frame settings</h2>
-      <label id="frame-picker-label" hidden>Frame <select id="frame-picker"></select></label>
+      <section id="frame-order-settings" hidden>
+        <h3 id="frame-order-label">Frames (front to back)</h3>
+        <ol id="frame-order" class="order-list frame-order" role="list" aria-labelledby="frame-order-label"></ol>
+      </section>
       <p id="empty-inspector">Select a frame to edit its settings.</p>
       <section id="settings" hidden aria-label="Selected frame">
         <label>Frame name <input id="frame-name" maxlength="80"></label>
         <label>Rotation (°) <input type="number" id="frame-angle" min="-180" max="180" step="1"></label>
+        <label>Frame opacity (%) <input type="number" id="frame-opacity" min="0" max="100" step="1"></label>
+        <div class="fields">
+          <label>Frame background color <input type="color" id="frame-background-color"></label>
+          <label>Background opacity (%) <input type="number" id="frame-background-opacity" min="0" max="100" step="1"></label>
+        </div>
+        <div class="fields">
+          <button type="button" id="bring-front">Bring to front</button>
+          <button type="button" id="send-back">Send to back</button>
+        </div>
+        <div id="image-settings" hidden>
+          <label>Image <select id="image-library"></select></label>
+          <label>Image fit <select id="image-fit"><option value="contain">Fit</option><option value="cover">Fill</option></select></label>
+          <label class="upload button">Upload image <input type="file" id="upload-image" accept=".svg,image/jpeg,image/png,image/gif,image/webp"></label>
+          <p class="hint">SVG, PNG, JPEG, GIF or WebP. Up to 12 MiB.</p>
+        </div>
         <div id="web-settings" hidden>
           <label>Website URL <input type="url" id="frame-url" placeholder="https://example.com"></label>
-          <p class="hint">The website must allow embedding.</p>
+          <label>Refresh interval (seconds) <input type="number" id="web-refresh" min="0" max="86400" step="1"></label>
+          <p class="hint">Use 0 to turn refresh off, or 5–86,400 seconds. The website must allow embedding.</p>
         </div>
         <div id="slide-settings" hidden>
           <div class="fields">
@@ -45,13 +75,32 @@
             <label>Image fit <select id="slide-fit"><option value="contain">Fit</option><option value="cover">Fill</option></select></label>
           </div>
           <h3>Slide order</h3>
-          <ol id="slides" class="slides"></ol>
+          <ol id="slides" class="order-list"></ol>
           <label>Add from library <select id="library"><option value="">Choose an image…</option></select></label>
-          <label class="upload button">Upload images <input type="file" id="upload" multiple accept="image/jpeg,image/png,image/gif,image/webp"></label>
-          <p class="hint">JPEG, PNG, GIF or WebP. Up to 12 MiB per file.</p>
+          <label class="upload button">Upload images <input type="file" id="upload" multiple accept=".svg,image/jpeg,image/png,image/gif,image/webp"></label>
+          <p class="hint">SVG, JPEG, PNG, GIF or WebP. Up to 12 MiB per file.</p>
+        </div>
+        <div id="calendar-settings" hidden>
+          <label>Private subscription link <input type="password" id="calendar-url" autocomplete="new-password" maxlength="4096"{% if not calendar_setup %} disabled{% endif %}></label>
+          <div class="fields">
+            <button type="button" id="set-calendar-url"{% if not calendar_setup %} disabled{% endif %}>Set subscription</button>
+            <button type="button" id="clear-calendar-url">Remove link</button>
+          </div>
+          {% if not calendar_setup %}<p class="hint">Use the HTTPS admin page or an SSH tunnel to change a private subscription.</p>{% endif %}
+          <p class="hint" id="calendar-source-status"></p>
+          <div class="fields">
+            <label>Days ahead <input type="number" id="calendar-days" min="1" max="90" step="1"></label>
+            <label>Maximum events <input type="number" id="calendar-limit" min="1" max="50" step="1"></label>
+          </div>
+          <label>Refresh interval (minutes) <input type="number" id="calendar-minutes" min="1" max="1440" step="1"></label>
+          <label>Time zone <input id="calendar-timezone" placeholder="Europe/Stockholm" maxlength="80"></label>
         </div>
         <div id="text-settings" hidden>
           <label>Text <textarea id="frame-text" rows="3" maxlength="2000"></textarea></label>
+          <div class="fields">
+            <label>System field <select id="system-field"></select></label>
+            <button type="button" id="insert-field">Insert field</button>
+          </div>
           <label><span id="text-font-label">Font</span> <select id="text-font" aria-labelledby="text-font-label"></select></label>
           <label class="upload button">Upload font <input type="file" id="upload-font" accept=".ttf,.otf,.woff,.woff2"></label>
           <p class="hint">TTF, OTF, WOFF or WOFF2. Up to 4 MiB.</p>
@@ -62,16 +111,33 @@
         </div>
         <fieldset>
           <legend>Position and size (%)</legend>
+          <p class="hint">The dimmed area is outside the TV screen.</p>
           <div class="fields geometry">
-            <label>Left <input type="number" data-geometry="x" min="0" max="95" step="0.1"></label>
-            <label>Top <input type="number" data-geometry="y" min="0" max="95" step="0.1"></label>
-            <label>Width <input type="number" data-geometry="w" min="5" max="100" step="0.1"></label>
-            <label>Height <input type="number" data-geometry="h" min="5" max="100" step="0.1"></label>
+            <label>Left <input type="number" data-geometry="x" step="0.1"></label>
+            <label>Top <input type="number" data-geometry="y" step="0.1"></label>
+            <label>Width <input type="number" data-geometry="w" step="0.1"></label>
+            <label>Height <input type="number" data-geometry="h" step="0.1"></label>
           </div>
         </fieldset>
         <button type="button" id="remove" class="danger">Remove frame</button>
       </section>
     </aside>
   </div>
+  <dialog id="file-browser" class="panel file-browser" aria-labelledby="file-browser-title">
+    <div class="file-browser-heading">
+      <h2 id="file-browser-title">File browser</h2>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <label>Folder
+      <select id="file-folder">
+        <option value="logos">Logos</option>
+        <option value="backgrounds">Backgrounds</option>
+        <option value="slideshows">Slideshows</option>
+      </select>
+    </label>
+    <p class="notice" id="file-notice" role="status"></p>
+    <p class="hint" id="file-empty" hidden>This folder is empty.</p>
+    <ul class="file-list" id="file-list"></ul>
+  </dialog>
 </main>
 {% endblock %}

@@ -1,4 +1,4 @@
-export async function api(path, options = {}) {
+export async function request(path, options = {}) {
   const headers = new Headers(options.headers);
   if (options.method) {
     headers.set("X-CSRF-Token", document.querySelector('meta[name="csrf-token"]').content);
@@ -8,7 +8,11 @@ export async function api(path, options = {}) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error || "The display could not complete that request.");
   }
-  return response.json();
+  return response;
+}
+
+export async function api(path, options) {
+  return (await request(path, options)).json();
 }
 
 export function update(path, data) {
@@ -24,6 +28,16 @@ export function placeFrame(element, frame) {
     element.style[style] = `${frame[field] / 10}%`;
   }
   element.style.transform = frame.angle ? `rotate(${frame.angle}deg)` : "";
+  element.style.opacity = (frame.opacity ?? 100) / 100;
+  if (frame.background_color !== undefined || frame.background_opacity !== undefined) {
+    const color = frame.background_color ?? (frame.kind === "calendar" ? "#10191d" : "#080e12");
+    const defaultOpacity = ["text", "image"].includes(frame.kind) ? 0 : 100;
+    const alpha = (frame.background_opacity ?? defaultOpacity) / 100;
+    const rgb = [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16));
+    element.style.backgroundColor = `rgba(${rgb.join(", ")}, ${alpha})`;
+  } else {
+    element.style.backgroundColor = "";
+  }
 }
 
 export function trackDisplayHeight(element) {
@@ -34,14 +48,20 @@ export function trackDisplayHeight(element) {
 
 const requestedFonts = new Set();
 
-export function paintText(element, frame) {
+export function expandSystemFields(text, system) {
+  return text.replace(/\{\{([a-z_]+)\}\}/g, (token, key) =>
+    Object.hasOwn(system, key) ? system[key] : token);
+}
+
+export function paintText(element, frame, system) {
   const family = `tv-display-${frame.font}`;
   if (!requestedFonts.has(frame.font)) {
     requestedFonts.add(frame.font);
     const font = new FontFace(family, `url("/fonts/${encodeURIComponent(frame.font)}")`);
     font.load().then((loaded) => document.fonts.add(loaded)).catch(() => requestedFonts.delete(frame.font));
   }
-  element.textContent = frame.text;
+  const text = expandSystemFields(frame.text, system);
+  if (element.textContent !== text) element.textContent = text;
   element.style.fontFamily = `${family}, sans-serif`;
   element.style.fontSize = `calc(var(--display-height, 400px) * ${frame.size / 1000})`;
   element.style.color = frame.color;

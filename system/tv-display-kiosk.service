@@ -1,5 +1,5 @@
 [Unit]
-Description=TV display Chromium kiosk
+Description=TV display kiosk
 ConditionPathExists=/dev/tty0
 Wants=dbus.socket systemd-logind.service network-online.target
 After=dbus.socket systemd-logind.service systemd-user-sessions.service plymouth-quit-wait.service network-online.target

@@ -62,15 +62,30 @@ progress { display: block; width: 100%; height: .45rem; margin: .55rem 0; accent
 .error { color: var(--warning); }
 .editor-notice:not(:empty) { margin: -.65rem 0 .75rem; }
 .editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 21rem); gap: 1rem; align-items: start; }
+.layout-files {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: end; gap: .55rem;
+  padding: .8rem;
+}
+.layout-files label { min-width: 0; }
+.layout-files select { min-width: 9rem; }
+.layout-files .upload { width: auto; }
+.upload:has(input:disabled) { opacity: .48; cursor: default; }
 .studio { overflow: hidden; }
 .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .8rem; border-bottom: 1px solid var(--line); }
 .orientation { margin-left: auto; color: var(--muted); }
-.canvas-wrap { padding: clamp(.55rem, 2.5vw, 1.5rem); display: grid; place-items: center; min-height: 18rem; }
+.canvas-wrap {
+  padding: clamp(1.4rem, 5vw, 3.5rem); display: grid; place-items: center; min-height: 18rem;
+  overflow: clip; background: var(--background);
+}
 .canvas {
   width: min(100%, calc(68vh * var(--screen-ratio, 1.7778)));
-  aspect-ratio: var(--screen-ratio, 1.7778); position: relative; overflow: hidden;
+  aspect-ratio: var(--screen-ratio, 1.7778); position: relative; isolation: isolate;
   background-color: #101b20; background-image: radial-gradient(#385458 1px, transparent 1px);
-  background-size: 16px 16px; border: 1px solid #385458; border-radius: .4rem;
+  background-size: 16px 16px;
+}
+.canvas::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  outline: 1px solid var(--muted); box-shadow: 0 0 0 100vmax #10191d8c;
 }
 .canvas.has-background-image { background-size: cover; background-position: center; }
 #empty-canvas { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 1rem; }
@@ -82,7 +97,7 @@ progress { display: block; width: 100%; height: .45rem; margin: .55rem 0; accent
 .frame[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: -2px; border-color: var(--accent); }
 .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; pointer-events: none; }
 .frame-name { background: #10191dec; border-radius: .24rem; max-width: calc(100% - .5rem); padding: .1rem .42rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
-.frame--text { background: transparent; }
+.frame--text, .frame--image { background: transparent; }
 .frame--text .frame-name { position: absolute; top: .15rem; left: .15rem; font-size: .7rem; }
 .frame-text {
   display: grid; place-items: center; width: 100%; max-height: 100%; overflow: hidden;
@@ -106,19 +121,26 @@ label input, label select, label textarea {
   border: 1px solid var(--line); padding: .53rem .65rem; font-weight: 450;
 }
 #settings { display: grid; gap: .95rem; margin-top: .9rem; }
-#slide-settings, #text-settings { display: grid; gap: .62rem; }
+#slide-settings, #text-settings, #image-settings, #web-settings, #calendar-settings { display: grid; gap: .62rem; }
 #text-color { height: 2.4rem; width: 4.5rem; padding: .2rem; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 fieldset { margin: 0; border: 1px solid var(--line); padding: .65rem; border-radius: .45rem; }
 legend, .hint { color: var(--muted); font-size: .8rem; }
-#web-settings .hint { margin-top: .4rem; }
+#insert-field { align-self: end; }
 .upload { position: relative; width: 100%; overflow: hidden; }
 .upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .upload:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
-.slides { margin: 0; padding: 0; list-style: none; display: grid; gap: .25rem; }
-.slides li { display: flex; align-items: center; gap: .25rem; min-width: 0; }
-.slides li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; }
-.slides button { min-height: 1.9rem; padding: .1rem .45rem; }
+.order-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .25rem; }
+.order-list li { display: flex; align-items: center; gap: .25rem; min-width: 0; }
+.order-list li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; }
+.order-list button { min-height: 1.9rem; padding: .1rem .45rem; }
+#frame-order-settings { margin-top: .65rem; }
+.frame-order { margin-top: .35rem; }
+.frame-order button { display: block; min-height: 2rem; }
+.frame-order .frame-select {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+}
+.frame-order .frame-select[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
 .danger { color: var(--warning); justify-self: start; }
 .sign-in { min-height: 100dvh; display: grid; place-items: center; padding: 1.25rem; background: radial-gradient(ellipse at 50% 30%, #223735, var(--background) 65%); }
 .login-panel { display: grid; gap: 1.15rem; width: min(100%, 27rem); padding: clamp(1.4rem, 6vw, 2.65rem); }
@@ -144,3 +166,21 @@ legend, .hint { color: var(--muted); font-size: .8rem; }
 .software-toggle input { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
 .software-hint { margin: .35rem 0 0; font-size: .875rem; }
 .dev-build-tag { border: 1px solid #efae63; color: #ffc98a; border-radius: .3rem; padding: .18rem .4rem; font-size: .7rem; white-space: nowrap; }
+
+.file-browser {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: 85dvh;
+  padding: 1.15rem;
+  color: var(--text);
+}
+.file-browser::backdrop { background: #080e12c9; }
+.file-browser-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.file-browser > label { margin-top: .6rem; }
+.file-list { display: grid; gap: .45rem; margin: .8rem 0 0; padding: 0; list-style: none; }
+.file-list li {
+  display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; align-items: center;
+  gap: .65rem; padding: .5rem; border: 1px solid var(--line); border-radius: .45rem;
+}
+.file-list img { width: 3.25rem; height: 3.25rem; object-fit: contain; background: var(--input); }
+.file-list strong, .file-list p { overflow-wrap: anywhere; font-size: .85rem; }
+.file-list button { align-self: center; }

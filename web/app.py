@@ -1,20 +1,17 @@
-import hashlib
 import hmac
 import io
 import json
-import math
 import os
 import re
 import secrets
 import shutil
 import socket
 import sqlite3
-import subprocess
-import tempfile
 import time
 import uuid
 from collections import deque
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 from threading import Lock
@@ -28,11 +25,15 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 
 import software_updates
+from calendar_feed import CalendarRefresh, calendar_options, calendar_view, subscription_url
+from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
+from layout_assets import (
+    FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
+    image_type, media_references, sanitize_font, store_font, store_image,
+)
 
 ROTATIONS = (0, 90, 180, 270)
-IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
-MAX_UPLOAD = 12 * 1024 * 1024
-MAX_LIBRARY = 512 * 1024 * 1024
+FRAME_LIMIT = 2000
 HDMI_MODE = Path("/run/tv-display-kiosk/hdmi-mode")
 DEFAULT_BACKGROUND = {"color": "#080e12", "image": None}
 FONT_DIR = Path("/usr/share/fonts/truetype")
@@ -47,21 +48,38 @@ BUILTIN_FONTS = {
     "lato": ("Lato", "lato/Lato-Regular.ttf"),
     "lato-heavy": ("Lato Heavy", "lato/Lato-Heavy.ttf"),
 }
-FONT_INPUT_LIMIT = 4 * 1024 * 1024
-FONT_OUTPUT_LIMIT = 8 * 1024 * 1024
-FONT_LIBRARY_LIMIT = 48 * 1024 * 1024
+SYSTEM_FIELDS = {
+    "version": "Software version",
+    "hostname": "Hostname",
+    "ip_address": "IP address",
+    "uptime": "Uptime",
+    "resolution": "Display resolution",
+}
 
 
-def sanitize_font(data, sanitizer):
-    with tempfile.TemporaryDirectory() as directory:
-        source = Path(directory) / "upload"
-        target = Path(directory) / "sanitized"
-        source.write_bytes(data)
-        subprocess.run([sanitizer, str(source), str(target)], check=True, timeout=10,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if target.stat().st_size > FONT_OUTPUT_LIMIT:
-            raise ValueError("The processed font is larger than 8 MiB.")
-        return target.read_bytes()
+def primary_ip():
+    for family, address in ((socket.AF_INET, "1.1.1.1"), (socket.AF_INET6, "2606:4700:4700::1111")):
+        try:
+            # Select the outbound route without sending any traffic.
+            with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                probe.connect((address, 53))
+                return probe.getsockname()[0]
+        except OSError:
+            continue
+    return "Unavailable"
+
+
+def system_values(installed, rotation):
+    screen = screen_size(rotation)
+    try:
+        seconds = int(float(Path("/proc/uptime").read_text().split()[0]))
+        days, remainder = divmod(seconds, 86400)
+        uptime = f"{days}d {remainder // 3600}h {remainder % 3600 // 60}m"
+    except (OSError, ValueError, IndexError):
+        uptime = "Unavailable"
+    return dict(version=installed.get("semver") or "Source install",
+                hostname=socket.gethostname(), ip_address=primary_ip(), uptime=uptime,
+                resolution=f'{screen["width"]} × {screen["height"]}' if screen["detected"] else "Unavailable")
 
 
 class AdminSessionInterface(SecureCookieSessionInterface):
@@ -91,6 +109,35 @@ def display_settings(db):
             "background": json.loads(row["background"]) if row["background"] else DEFAULT_BACKGROUND}
 
 
+def stored_layouts(db):
+    yield None, display_settings(db)
+    for row in db.execute("SELECT name, layout FROM saved_layouts ORDER BY name COLLATE NOCASE"):
+        yield row["name"], json.loads(row["layout"])
+
+
+def media_usage(db):
+    usage = {}
+    for name, layout in stored_layouts(db):
+        for folder, ids in media_references(layout).items():
+            for asset_id in ids:
+                usage.setdefault((folder, asset_id), []).append(name)
+    return usage
+
+
+def migrate_media_folders(db):
+    # Legacy assets have no category. Copy the file entry into every folder
+    # already using it, and keep unassigned uploads in the slideshow library.
+    db.executemany(
+        "INSERT OR IGNORE INTO media_folders (folder, id, name) SELECT ?, id, name FROM media WHERE id = ?",
+        media_usage(db),
+    )
+    db.execute(
+        "INSERT INTO media_folders (folder, id, name) "
+        "SELECT 'slideshows', id, name FROM media "
+        "WHERE NOT EXISTS (SELECT 1 FROM media_folders WHERE media_folders.id = media.id)"
+    )
+
+
 def screen_size(rotation):
     try:
         width, height = (int(value) for value in HDMI_MODE.read_text().split())
@@ -101,7 +148,7 @@ def screen_size(rotation):
         width, height, detected = 1920, 1080, False
     if rotation in (90, 270):
         width, height = height, width
-    return dict(width=width, height=height, detected=detected)
+    return dict(width=width, height=height, detected=detected, rotation=rotation)
 
 
 def validate_background(value, library):
@@ -130,26 +177,45 @@ def validate_frames(value, library, fonts):
         name = frame.get("name")
         if not isinstance(name, str) or not name.strip() or len(name) > 80:
             raise ValueError("Each frame needs a name of up to 80 characters.")
+        kind = frame.get("kind")
+        minimum = 10 if kind == "image" else 50
         x, y, width, height = (frame.get(key) for key in ("x", "y", "w", "h"))
         if (any(type(n) is not int for n in (x, y, width, height))
-                or not (0 <= x and 0 <= y and 50 <= width and 50 <= height
-                        and x + width <= 1000 and y + height <= 1000)):
-            raise ValueError("Frames must fit inside the display.")
-        kind = frame.get("kind")
+                or not (-FRAME_LIMIT <= x <= FRAME_LIMIT and -FRAME_LIMIT <= y <= FRAME_LIMIT
+                        and minimum <= width <= FRAME_LIMIT and minimum <= height <= FRAME_LIMIT)):
+            raise ValueError(f"Choose positions from −200% to 200% and frame dimensions from {minimum / 10:g}% to 200%.")
         angle = frame.get("angle", 0)
         if type(angle) is not int or not -180 <= angle <= 180:
             raise ValueError("Choose a frame rotation between −180° and 180°.")
         clean = dict(id=frame_id, name=name.strip(), x=x, y=y, w=width, h=height, kind=kind, angle=angle)
+        for field in ("opacity", "background_opacity"):
+            if field in frame:
+                amount = frame[field]
+                if type(amount) is not int or not 0 <= amount <= 100:
+                    raise ValueError("Choose an opacity between 0% and 100%.")
+                clean[field] = amount
+        if "background_color" in frame:
+            color = frame["background_color"]
+            if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("Choose a valid frame background color.")
+            clean["background_color"] = color.lower()
         if kind == "slideshow":
             images = frame.get("images")
             seconds = frame.get("seconds")
             fit = frame.get("fit")
             if (not isinstance(images, list) or len(images) > 100
-                    or any(not isinstance(image, str) or image not in library for image in images)
+                    or any(not isinstance(image, str) or image not in library["slideshows"] for image in images)
                     or type(seconds) is not int or not 1 <= seconds <= 300
                     or fit not in ("cover", "contain")):
                 raise ValueError("Choose uploaded images and a slide duration from 1 to 300 seconds.")
             clean.update(images=images, seconds=seconds, fit=fit)
+        elif kind == "image":
+            image, fit = frame.get("image"), frame.get("fit")
+            if image is not None and (not isinstance(image, str) or image not in library["logos"]):
+                raise ValueError("Choose an uploaded image.")
+            if fit not in ("contain", "cover"):
+                raise ValueError("Choose an image fit.")
+            clean.update(image=image, fit=fit)
         elif kind == "web":
             url = frame.get("url")
             if not isinstance(url, str) or len(url) > 2048 or any(char.isspace() for char in url):
@@ -158,7 +224,12 @@ def validate_frames(value, library, fonts):
             if url and (parsed.scheme not in ("https", "http") or not parsed.hostname
                         or parsed.username is not None or parsed.password is not None):
                 raise ValueError("Enter an HTTP or HTTPS website URL without credentials.")
-            clean["url"] = url
+            refresh = frame.get("refresh", 0)
+            if type(refresh) is not int or (refresh != 0 and not 5 <= refresh <= 86400):
+                raise ValueError("Set the website refresh to 0 (off) or 5–86,400 seconds.")
+            clean.update(url=url, refresh=refresh)
+        elif kind == "calendar":
+            clean.update(calendar_options(frame))
         elif kind == "text":
             text = frame.get("text")
             font = frame.get("font")
@@ -174,9 +245,20 @@ def validate_frames(value, library, fonts):
                 raise ValueError("Choose a valid text color.")
             clean.update(text=text, font=font, size=size, color=color.lower())
         else:
-            raise ValueError("Choose a slideshow, website or text frame.")
+            raise ValueError("Choose an image, slideshow, website, calendar or text frame.")
         frames.append(clean)
     return frames
+
+
+def validate_layout(payload, library, fonts, fallback=None):
+    if not isinstance(payload, dict):
+        raise ValueError("Layout data is invalid.")
+    rotation = payload.get("rotation", fallback["rotation"] if fallback else None)
+    if type(rotation) is not int or rotation not in ROTATIONS:
+        raise ValueError("Choose 0°, 90°, 180° or 270°.")
+    return dict(rotation=rotation, frames=validate_frames(payload.get("frames"), library, fonts),
+                background=validate_background(payload.get("background", fallback["background"] if fallback else None),
+                                               library["backgrounds"]))
 
 
 def host_status():
@@ -207,6 +289,18 @@ def create_app():
             CREATE TABLE IF NOT EXISTS media (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, image BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS media_folders (
+                folder TEXT NOT NULL CHECK (folder IN ('logos', 'backgrounds', 'slideshows')),
+                id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (folder, id)
+            );
+            CREATE INDEX IF NOT EXISTS media_folders_id ON media_folders (id);
+            CREATE TABLE IF NOT EXISTS saved_layouts (
+                name TEXT PRIMARY KEY, layout TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS calendar_sources (
+                id TEXT PRIMARY KEY, url TEXT NOT NULL, attempted INTEGER NOT NULL DEFAULT 0,
+                attempted_zone TEXT, refreshed INTEGER, error TEXT, events TEXT NOT NULL DEFAULT '[]'
+            );
             CREATE TABLE IF NOT EXISTS fonts (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
             );
@@ -214,6 +308,7 @@ def create_app():
         db.execute("BEGIN IMMEDIATE")
         if not any(row["name"] == "background" for row in db.execute("PRAGMA table_info(display)")):
             db.execute("ALTER TABLE display ADD COLUMN background TEXT")
+        migrate_media_folders(db)
 
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=MAX_UPLOAD + 65536, MAX_FORM_PARTS=8)
@@ -227,19 +322,29 @@ def create_app():
             "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; "
             f"base-uri 'none'; form-action 'self'; frame-ancestors 'none'; frame-src {frame_sources}"
         )
+        if response.mimetype == SVG_MIME:
+            response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
         if role == "admin":
             response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.errorhandler(413)
     def upload_too_large(_error):
+        if request.endpoint == "import_layout":
+            return {"error": "The layout ZIP exceeds the combined image and font library limits."}, 413
         if request.endpoint == "upload_font":
             return {"error": "Upload one font at a time, up to 4 MiB."}, 413
         return {"error": "Upload one image at a time, up to 12 MiB."}, 413
 
-    def media_response(media_id):
+    def media_response(media_id, folder=None):
         with database(db_path) as db:
-            asset = db.execute("SELECT name, mime, image FROM media WHERE id = ?", (media_id,)).fetchone()
+            if folder is None:
+                asset = db.execute("SELECT name, mime, image FROM media WHERE id = ?", (media_id,)).fetchone()
+            else:
+                asset = db.execute(
+                    "SELECT media_folders.name, media.mime, media.image FROM media_folders JOIN media USING (id) "
+                    "WHERE folder = ? AND id = ?", (folder, media_id),
+                ).fetchone()
         if not asset:
             abort(404)
         return send_file(io.BytesIO(asset["image"]), mimetype=asset["mime"],
@@ -258,6 +363,8 @@ def create_app():
         return send_file(io.BytesIO(font["data"]), mimetype=font["mime"], etag=font_id, max_age=86400)
 
     if role == "player":
+        calendar_refresh = CalendarRefresh(db_path)
+
         @app.get("/healthz")
         def health():
             with database(db_path) as db:
@@ -270,8 +377,15 @@ def create_app():
 
         @app.get("/api/display")
         def published_layout():
+            now = datetime.now(timezone.utc)
             with database(db_path) as db:
-                response = jsonify(display_settings(db))
+                settings = display_settings(db)
+                calendars = [(frame, db.execute("SELECT * FROM calendar_sources WHERE id = ?",
+                                                 (frame["id"],)).fetchone())
+                             for frame in settings["frames"] if frame["kind"] == "calendar"]
+            agenda = {frame["id"]: calendar_view(frame, source, now) for frame, source in calendars}
+            calendar_refresh.schedule(calendars, now)
+            response = jsonify(dict(settings, agenda=agenda, system=system_values(installed, settings["rotation"])))
             response.headers["Cache-Control"] = "no-store"
             return response
 
@@ -279,8 +393,7 @@ def create_app():
         def player_media(media_id):
             with database(db_path) as db:
                 settings = display_settings(db)
-            if (str(media_id) != settings["background"]["image"]
-                    and not any(str(media_id) in frame.get("images", []) for frame in settings["frames"])):
+            if not any(str(media_id) in ids for ids in media_references(settings).values()):
                 abort(404)
             return media_response(str(media_id))
 
@@ -311,7 +424,7 @@ def create_app():
 
     @app.before_request
     def check_form_token():
-        if request.method in ("POST", "PUT"):
+        if request.method in ("POST", "PUT", "DELETE"):
             supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf", "")
             expected = session.get("csrf")
             if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
@@ -362,10 +475,16 @@ def create_app():
     def dashboard():
         return render_template("dashboard.html", section="dashboard")
 
+    def private_calendar_setup():
+        host = urlsplit(request.host_url).hostname
+        local = host in ("localhost", "127.0.0.1", "::1") and request.remote_addr in ("127.0.0.1", "::1")
+        return request.is_secure or local
+
     @app.get("/content")
     @signed_in
     def content():
-        return render_template("content.html", section="content")
+        return render_template("content.html", section="content", frame_limit=FRAME_LIMIT,
+                               calendar_setup=private_calendar_setup())
 
     @app.get("/api/status")
     @signed_in
@@ -408,17 +527,35 @@ def create_app():
             rotation = db.execute("SELECT rotation FROM display WHERE id = 1").fetchone()["rotation"]
         return screen_size(rotation)
 
+    def image_library(db):
+        folders = {folder: [] for folder in MEDIA_FOLDERS}
+        for row in db.execute("SELECT folder, id, name FROM media_folders ORDER BY rowid DESC"):
+            folders[row["folder"]].append(dict(id=row["id"], name=row["name"]))
+        return folders
+
+    def libraries(db):
+        fonts = db.execute("SELECT id, name FROM fonts ORDER BY rowid DESC").fetchall()
+        return dict(library=image_library(db),
+                    fonts=[dict(id=font_id, name=face[0]) for font_id, face in BUILTIN_FONTS.items()]
+                    + [dict(asset) for asset in fonts])
+
+    def validate_editor_layout(db, payload, fallback=None):
+        assets = libraries(db)
+        media = {folder: {asset["id"] for asset in files} for folder, files in assets["library"].items()}
+        return validate_layout(payload, media, {asset["id"] for asset in assets["fonts"]}, fallback)
+
+    def saved_layout_names(db):
+        return [row["name"] for row in db.execute("SELECT name FROM saved_layouts ORDER BY name COLLATE NOCASE")]
+
     @app.get("/api/layout")
     @signed_in
     def layout():
         with database(db_path) as db:
             settings = display_settings(db)
-            library = db.execute("SELECT id, name FROM media ORDER BY rowid DESC").fetchall()
-            uploaded_fonts = db.execute("SELECT id, name FROM fonts ORDER BY rowid DESC").fetchall()
-        fonts = [dict(id=font_id, name=face[0]) for font_id, face in BUILTIN_FONTS.items()]
-        fonts.extend(dict(asset) for asset in uploaded_fonts)
-        return dict(settings, screen=screen_size(settings["rotation"]),
-                    library=[dict(asset) for asset in library], fonts=fonts)
+            return dict(settings, **libraries(db), screen=screen_size(settings["rotation"]),
+                        system=system_values(installed, settings["rotation"]), system_fields=SYSTEM_FIELDS,
+                        saved_layouts=saved_layout_names(db),
+                        calendar_sources=[row["id"] for row in db.execute("SELECT id FROM calendar_sources")])
 
     @app.put("/api/layout")
     @signed_in
@@ -427,21 +564,106 @@ def create_app():
         if not isinstance(payload, dict) or type(payload.get("revision")) is not int:
             return {"error": "Layout data is invalid."}, 400
         with database(db_path) as db:
-            library = {row["id"] for row in db.execute("SELECT id FROM media")}
-            fonts = set(BUILTIN_FONTS) | {row["id"] for row in db.execute("SELECT id FROM fonts")}
+            db.execute("BEGIN IMMEDIATE")
             try:
-                frames = validate_frames(payload.get("frames"), library, fonts)
-                background = validate_background(payload["background"], library) if "background" in payload else None
+                layout = validate_editor_layout(db, payload, display_settings(db))
             except (ValueError, AttributeError, TypeError) as error:
                 return {"error": str(error) or "Invalid frame."}, 400
             updated = db.execute(
-                "UPDATE display SET frames = ?, background = COALESCE(?, background), revision = revision + 1 "
+                "UPDATE display SET frames = ?, background = ?, rotation = ?, revision = revision + 1 "
                 "WHERE id = 1 AND revision = ?",
-                (json.dumps(frames), json.dumps(background) if background is not None else None, payload["revision"]),
+                (json.dumps(layout["frames"]), json.dumps(layout["background"]), layout["rotation"], payload["revision"]),
             )
             if not updated.rowcount:
                 return {"error": "The display changed in another session. Reload before saving."}, 409
             return display_settings(db)
+
+    @app.put("/api/calendar/<uuid:frame_id>")
+    @signed_in
+    def configure_calendar(frame_id):
+        # The LAN HTTP proxy also connects from loopback. Keep feed secrets
+        # on HTTPS or a localhost SSH forward.
+        if not private_calendar_setup():
+            return {"error": "Use the HTTPS admin address or an SSH tunnel to change a private subscription."}, 403
+        payload = request.get_json()
+        if not isinstance(payload, dict) or "url" not in payload:
+            return {"error": "Enter a calendar subscription link."}, 400
+        url = payload["url"]
+        if url is not None:
+            try:
+                url = subscription_url(url)
+            except ValueError:
+                return {"error": "Enter a valid HTTPS or webcal subscription link."}, 400
+        with database(db_path) as db:
+            if url is None:
+                db.execute("DELETE FROM calendar_sources WHERE id = ?", (str(frame_id),))
+            else:
+                db.execute(
+                    "INSERT INTO calendar_sources (id, url) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET "
+                    "url = excluded.url, events = '[]', attempted = 0, refreshed = NULL, error = NULL "
+                    "WHERE calendar_sources.url <> excluded.url", (str(frame_id), url),
+                )
+        return {"configured": url is not None}
+
+    @app.get("/api/layout/saved")
+    @signed_in
+    def restore_layout():
+        with database(db_path) as db:
+            row = db.execute("SELECT layout FROM saved_layouts WHERE name = ?", (request.args.get("name"),)).fetchone()
+            if row is None:
+                return {"error": "That saved layout is no longer available."}, 404
+            return json.loads(row["layout"])
+
+    @app.put("/api/layout/saved")
+    @signed_in
+    def save_snapshot():
+        payload = request.get_json()
+        name = payload.get("name") if isinstance(payload, dict) else None
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
+            return {"error": "Enter a layout name of up to 80 characters."}, 400
+        with database(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                layout = validate_editor_layout(db, payload)
+            except (ValueError, AttributeError, TypeError) as error:
+                return {"error": str(error) or "Invalid layout."}, 400
+            db.execute("INSERT INTO saved_layouts VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET layout = excluded.layout",
+                       (name.strip(), json.dumps(layout)))
+            return {"saved_layouts": saved_layout_names(db)}
+
+    @app.post("/api/layout/export")
+    @signed_in
+    def export_layout():
+        with database(db_path) as db:
+            db.execute("BEGIN")
+            try:
+                layout = validate_editor_layout(db, request.get_json())
+            except (ValueError, AttributeError, TypeError) as error:
+                return {"error": str(error) or "Invalid layout."}, 400
+            archive = write_archive(db, layout, BUILTIN_FONTS)
+        return send_file(archive, mimetype="application/zip", as_attachment=True, download_name="tv-display-layout.zip")
+
+    @app.post("/api/layout/import")
+    @signed_in
+    def import_layout():
+        request.max_content_length = ARCHIVE_LIMIT + 65536
+        asset = request.files.get("layout")
+        if not asset or not asset.filename:
+            return {"error": "Choose a layout ZIP to import."}, 400
+        try:
+            with database(db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                # Use the spooled upload's file directly for seekable ZIP reads.
+                with open(asset.stream.fileno(), "rb", closefd=False) as package:
+                    layout = read_archive(db, package, BUILTIN_FONTS, validate_layout)
+                for frame in layout["frames"]:
+                    if frame["kind"] == "calendar":
+                        frame["id"] = str(uuid.uuid4())
+                return dict(layout, **libraries(db))
+        except LibraryFull as error:
+            return {"error": str(error)}, 413
+        except (ValueError, TypeError, AttributeError) as error:
+            return {"error": str(error) or "Invalid layout."}, 400
 
     @app.put("/api/rotation")
     @signed_in
@@ -455,11 +677,42 @@ def create_app():
                        (rotation, rotation))
             return display_settings(db)
 
+    @app.get("/api/media")
+    @signed_in
+    def browse_media():
+        with database(db_path) as db:
+            db.execute("BEGIN")
+            folders = image_library(db)
+            usage = media_usage(db)
+        for folder, files in folders.items():
+            for asset in files:
+                references = usage.get((folder, asset["id"]), [])
+                asset.update(published=None in references, layouts=[name for name in references if name is not None])
+        return folders
+
+    @app.delete("/api/media/<folder>/<uuid:media_id>")
+    @signed_in
+    def delete_media(folder, media_id):
+        if folder not in MEDIA_FOLDERS:
+            abort(404)
+        asset_id = str(media_id)
+        with database(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if media_usage(db).get((folder, asset_id)):
+                return {"error": "This file is locked by a saved or published layout."}, 409
+            removed = db.execute("DELETE FROM media_folders WHERE folder = ? AND id = ?", (folder, asset_id))
+            if not removed.rowcount:
+                return {"error": "This file is no longer in the folder."}, 404
+            db.execute("DELETE FROM media WHERE id = ? AND NOT EXISTS (SELECT 1 FROM media_folders WHERE id = ?)",
+                       (asset_id, asset_id))
+        return {"deleted": asset_id}
+
     @app.post("/api/media")
     @signed_in
     def upload():
-        from PIL import Image, UnidentifiedImageError
-
+        folder = request.form.get("folder", "slideshows")
+        if folder not in MEDIA_FOLDERS:
+            return {"error": "Choose a file folder."}, 400
         asset = request.files.get("image")
         if not asset or not asset.filename:
             return {"error": "Choose an image to upload."}, 400
@@ -467,31 +720,27 @@ def create_app():
         if len(data) > MAX_UPLOAD:
             return {"error": "Upload images up to 12 MiB each."}, 413
         try:
-            with Image.open(io.BytesIO(data), formats=list(IMAGE_TYPES)) as image:
-                if math.prod(image.size) > 16_000_000:
-                    return {"error": "Use images of 16 megapixels or smaller."}, 400
-                mime = IMAGE_TYPES[image.format]
-                image.verify()
-        except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombError):
-            return {"error": "Upload a valid JPEG, PNG, GIF or WebP image."}, 400
-        media_id = hashlib.sha256(data).hexdigest()[:32]
-        media_id = str(uuid.UUID(media_id))
-        name = "".join(char for char in asset.filename if char.isprintable()).strip()[:128] or "Image"
-        with database(db_path) as db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT name FROM media WHERE id = ?", (media_id,)).fetchone()
-            if existing:
-                return {"id": media_id, "name": existing["name"]}
-            used = db.execute("SELECT COALESCE(SUM(length(image)), 0) FROM media").fetchone()[0]
-            if used + len(data) > MAX_LIBRARY:
-                return {"error": "The image library has reached its 512 MiB limit."}, 413
-            db.execute("INSERT INTO media VALUES (?, ?, ?, ?)", (media_id, name, mime, data))
-        return {"id": media_id, "name": name}, 201
+            mime = image_type(data)
+            name = asset_name(asset.filename, 128, "Image")
+            with database(db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                return store_image(db, folder, name, mime, data)
+        except LibraryFull as error:
+            return {"error": str(error)}, 413
+        except ValueError as error:
+            return {"error": str(error)}, 400
 
     @app.get("/media/<uuid:media_id>")
     @signed_in
     def admin_media(media_id):
         return media_response(str(media_id))
+
+    @app.get("/media/<folder>/<uuid:media_id>")
+    @signed_in
+    def admin_folder_media(folder, media_id):
+        if folder not in MEDIA_FOLDERS:
+            abort(404)
+        return media_response(str(media_id), folder)
 
     @app.get("/fonts/<font_id>")
     @signed_in
@@ -515,24 +764,13 @@ def create_app():
             return {"error": "Choose a valid TTF, OTF, WOFF or WOFF2 font."}, 400
         try:
             data = sanitize_font(raw, sanitizer)
-        except ValueError as error:
+            name = asset_name(Path(asset.filename).stem, 80, "Uploaded font")
+            with database(db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                return store_font(db, name, data)
+        except LibraryFull as error:
             return {"error": str(error)}, 413
-        except (OSError, subprocess.SubprocessError):
-            return {"error": "This font could not be validated."}, 400
-        mime = {b"OTTO": "font/otf", b"\x00\x01\x00\x00": "font/ttf"}.get(data[:4])
-        if not mime:
-            return {"error": "Choose a single TrueType or OpenType font."}, 400
-        font_id = "upload-" + hashlib.sha256(data).hexdigest()[:32]
-        name = "".join(char for char in Path(asset.filename).stem if char.isprintable()).strip()[:80] or "Uploaded font"
-        with database(db_path) as db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT name FROM fonts WHERE id = ?", (font_id,)).fetchone()
-            if existing:
-                return {"id": font_id, "name": existing["name"]}
-            used = db.execute("SELECT COALESCE(SUM(length(data)), 0) FROM fonts").fetchone()[0]
-            if used + len(data) > FONT_LIBRARY_LIMIT:
-                return {"error": "The font library has reached its 48 MiB limit."}, 413
-            db.execute("INSERT INTO fonts VALUES (?, ?, ?, ?)", (font_id, name, mime, data))
-        return {"id": font_id, "name": name}, 201
+        except ValueError as error:
+            return {"error": str(error)}, 400
 
     return app

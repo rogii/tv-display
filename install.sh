@@ -112,9 +112,9 @@ PY
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-    ca-certificates curl cage chromium chromium-sandbox dbus-user-session \
+    ca-certificates curl cage cog dbus-user-session \
     fonts-dejavu-core fonts-lato fonts-liberation gunicorn kbd libgl1-mesa-dri libpam-systemd \
-    openssl opentype-sanitizer python3-flask python3-pil wayland-utils
+    openssl opentype-sanitizer python3-flask python3-icalendar python3-pil python3-recurring-ical-events wayland-utils
 
 apt_stage=$(mktemp -d)
 app_stage=
