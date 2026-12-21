@@ -17,6 +17,7 @@ MAX_LIBRARY = 512 * 1024 * 1024
 FONT_INPUT_LIMIT = 4 * 1024 * 1024
 FONT_OUTPUT_LIMIT = 8 * 1024 * 1024
 FONT_LIBRARY_LIMIT = 48 * 1024 * 1024
+MEDIA_FOLDERS = ("logos", "backgrounds", "slideshows")
 FONT_TYPES = {b"OTTO": "font/otf", b"\x00\x01\x00\x00": "font/ttf"}
 
 
@@ -89,8 +90,25 @@ def asset_name(name, limit, fallback):
     return "".join(char for char in name if char.isprintable()).strip()[:limit] or fallback
 
 
-def store_image(db, name, mime, data):
-    return store_asset(db, "media", "image", MAX_LIBRARY, "image", image_id(data), name, mime, data)
+def media_references(layout):
+    files = {folder: set() for folder in MEDIA_FOLDERS}
+    if layout["background"]["image"]:
+        files["backgrounds"].add(layout["background"]["image"])
+    for frame in layout["frames"]:
+        if frame["kind"] == "image" and frame.get("image"):
+            files["logos"].add(frame["image"])
+        elif frame["kind"] == "slideshow":
+            files["slideshows"].update(frame["images"])
+    return files
+
+
+def store_image(db, folder, name, mime, data):
+    asset_id = image_id(data)
+    store_asset(db, "media", "image", MAX_LIBRARY, "image", asset_id, name, mime, data)
+    added = db.execute("INSERT OR IGNORE INTO media_folders (folder, id, name) VALUES (?, ?, ?)",
+                       (folder, asset_id, name))
+    row = db.execute("SELECT name FROM media_folders WHERE folder = ? AND id = ?", (folder, asset_id)).fetchone()
+    return {"id": asset_id, "name": row["name"]}, 201 if added.rowcount else 200
 
 
 def store_font(db, name, data):

@@ -2,15 +2,22 @@ import { api, request, update, paintBackground, paintText, placeFrame, trackDisp
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas");
+const frameLimit = Number(canvas.dataset.frameLimit);
 const editor = document.querySelector(".editor");
 const inspector = byId("settings");
+const frameOrder = byId("frame-order");
 const publish = byId("publish");
+const fileBrowser = byId("file-browser");
+const fileFolder = byId("file-folder");
+const fileList = byId("file-list");
 const addButtons = [...document.querySelectorAll("[data-add]")];
 const geometry = [...document.querySelectorAll("[data-geometry]")];
 const frameElements = new Map();
 const frameNames = { image: "Image", slideshow: "Slideshow", web: "Website", text: "Text" };
 let frames = [];
-let library = new Map();
+let library = {};
+let filePending = false;
+let fileReady = false;
 let fonts = new Map();
 let background;
 let draftRotation;
@@ -36,6 +43,7 @@ function refreshButtons() {
   byId("restore-layout").disabled = pending || !byId("saved-layout").value;
   byId("saved-layout").disabled = pending || !savedLayouts.length;
   byId("export-layout").disabled = pending;
+  byId("open-files").disabled = pending;
   byId("import-layout").disabled = pending;
   for (const button of addButtons) button.disabled = revision === undefined || frames.length >= 24;
 }
@@ -57,6 +65,9 @@ function select(id) {
     element.querySelector(".resize").hidden = key !== id;
     element.querySelector(".rotate-handle").hidden = key !== id;
   }
+  for (const button of frameOrder.querySelectorAll(".frame-select")) {
+    button.setAttribute("aria-pressed", String(button.dataset.frameId === id));
+  }
   renderInspector();
 }
 
@@ -74,9 +85,46 @@ function iconButton(label, symbol, handler, disabled) {
   return button;
 }
 
-function imageOptions(picker, placeholder) {
+function moveFrame(frame, index) {
+  frames.splice(frames.indexOf(frame), 1);
+  frames.splice(index, 0, frame);
+  changed();
+  renderCanvas();
+}
+
+function renderFrameOrder() {
+  byId("frame-order-settings").hidden = !frames.length;
+  frameOrder.replaceChildren();
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const frame = frames[index];
+    const row = frameOrder.appendChild(document.createElement("li"));
+    const name = frame.name || "Untitled frame";
+    const button = row.appendChild(document.createElement("button"));
+    button.type = "button";
+    button.className = "frame-select";
+    button.dataset.frameId = frame.id;
+    button.textContent = name;
+    button.title = name;
+    button.setAttribute("aria-pressed", String(frame.id === selected));
+    button.addEventListener("click", () => select(frame.id));
+    for (const [offset, direction, symbol] of [[1, "forward", "↑"], [-1, "backward", "↓"]]) {
+      const target = index + offset;
+      const arrow = iconButton(`Move frame ${name} ${direction}`, symbol, () => {
+        moveFrame(frame, target);
+        const movedRow = frameOrder.children[frames.length - 1 - target];
+        const control = movedRow.querySelector(`[data-direction="${direction}"]:enabled`) ||
+          movedRow.querySelector(".frame-select");
+        control.focus({ preventScroll: true });
+      }, target < 0 || target >= frames.length);
+      arrow.dataset.direction = direction;
+      row.append(arrow);
+    }
+  }
+}
+
+function imageOptions(picker, placeholder, folder) {
   picker.replaceChildren(new Option(placeholder, ""));
-  for (const entry of library.values()) picker.add(new Option(entry.name, entry.id));
+  for (const entry of library[folder].values()) picker.add(new Option(entry.name, entry.id));
 }
 
 function renderSlides(frame) {
@@ -84,7 +132,7 @@ function renderSlides(frame) {
   slides.replaceChildren();
   for (const [index, id] of frame.images.entries()) {
     const row = slides.appendChild(document.createElement("li"));
-    const name = library.get(id)?.name || "Image";
+    const name = library.slideshows.get(id)?.name || "Image";
     row.appendChild(document.createElement("span")).textContent = name;
     const move = (offset) => {
       const other = index + offset;
@@ -106,16 +154,11 @@ function renderSlides(frame) {
     empty.textContent = "Add images to play this slideshow.";
   }
   const selectImage = byId("library");
-  imageOptions(selectImage, "Choose an image…");
-  selectImage.disabled = !library.size || frame.images.length >= 100;
+  imageOptions(selectImage, "Choose an image…", "slideshows");
+  selectImage.disabled = !library.slideshows.size || frame.images.length >= 100;
 }
 
 function renderInspector() {
-  const picker = byId("frame-picker");
-  byId("frame-picker-label").hidden = !frames.length;
-  picker.replaceChildren(new Option("Choose a frame…", ""));
-  for (const entry of [...frames].reverse()) picker.add(new Option(entry.name || "Untitled frame", entry.id));
-  picker.value = selected || "";
   const frame = selectedFrame();
   inspector.hidden = !frame;
   byId("empty-inspector").hidden = Boolean(frame);
@@ -123,8 +166,8 @@ function renderInspector() {
   byId("bring-front").disabled = frames.at(-1) === frame;
   byId("send-back").disabled = frames[0] === frame;
   for (const input of geometry) {
-    input.min = input.dataset.geometry === "w" || input.dataset.geometry === "h" ? minimumSize(frame) / 10 : 0;
-    if (input.dataset.geometry === "x" || input.dataset.geometry === "y") input.max = 100 - minimumSize(frame) / 10;
+    input.min = geometryMinimum(frame, input.dataset.geometry) / 10;
+    input.max = frameLimit / 10;
   }
   byId("frame-name").value = frame.name;
   byId("frame-angle").value = frame.angle || 0;
@@ -137,7 +180,7 @@ function renderInspector() {
     byId("web-refresh").value = frame.refresh || 0;
   } else if (frame.kind === "image") {
     const picker = byId("image-library");
-    imageOptions(picker, "Choose an image…");
+    imageOptions(picker, "Choose an image…", "logos");
     picker.value = frame.image || "";
     byId("image-fit").value = frame.fit;
   } else if (frame.kind === "slideshow") {
@@ -157,7 +200,7 @@ function renderInspector() {
 
 function renderBackground() {
   const picker = byId("background-image");
-  imageOptions(picker, "Color only");
+  imageOptions(picker, "Color only", "backgrounds");
   picker.value = background.image || "";
   byId("background-color").value = background.color;
   updateBackgroundPreview();
@@ -189,13 +232,13 @@ function updatePreview(element, frame) {
 
 const clamp = (amount, min, max) => Math.round(Math.max(min, Math.min(amount, max)));
 
-const minimumSize = (frame) => frame.kind === "image" ? 10 : 50;
+function geometryMinimum(frame, field) {
+  if (field === "x" || field === "y") return -frameLimit;
+  return frame.kind === "image" ? 10 : 50;
+}
 
 function constrain(frame, field, value) {
-  if (field === "x") frame.x = clamp(value, 0, 1000 - frame.w);
-  if (field === "y") frame.y = clamp(value, 0, 1000 - frame.h);
-  if (field === "w") frame.w = clamp(value, minimumSize(frame), 1000 - frame.x);
-  if (field === "h") frame.h = clamp(value, minimumSize(frame), 1000 - frame.y);
+  frame[field] = clamp(value, geometryMinimum(frame, field), frameLimit);
 }
 
 function dragFrame(event, element, frame) {
@@ -285,6 +328,7 @@ function renderCanvas() {
       }
     });
   }
+  renderFrameOrder();
   select(selected);
 }
 
@@ -316,8 +360,6 @@ for (const button of addButtons) {
   });
 }
 
-byId("frame-picker").addEventListener("change", (event) => select(event.target.value || null));
-
 for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"],
   ["slide-seconds", "seconds", true], ["slide-fit", "fit"], ["frame-text", "text"],
   ["web-refresh", "refresh", true], ["image-fit", "fit"], ["image-library", "image"],
@@ -326,7 +368,7 @@ for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"]
     const frame = selectedFrame();
     frame[field] = numeric ? event.target.valueAsNumber : event.target.value;
     if (field === "image" && !frame.image) frame.image = null;
-    if (field === "name") byId("frame-picker").selectedOptions[0].text = frame.name || "Untitled frame";
+    if (field === "name") renderFrameOrder();
     changed();
     updatePreview(frameElements.get(frame.id), frame);
   });
@@ -357,11 +399,7 @@ for (const input of geometry) {
 
 for (const [id, front] of [["bring-front", true], ["send-back", false]]) {
   byId(id).addEventListener("click", () => {
-    const frame = selectedFrame();
-    frames.splice(frames.indexOf(frame), 1);
-    frames.splice(front ? frames.length : 0, 0, frame);
-    changed();
-    renderCanvas();
+    moveFrame(selectedFrame(), front ? frames.length - 1 : 0);
   });
 }
 
@@ -404,7 +442,7 @@ byId("background-image").addEventListener("change", (event) => {
   changed();
 });
 
-async function uploadImages(input, addImage) {
+async function uploadImages(input, folder, addImage) {
   const files = [...input.files];
   input.value = "";
   if (!files.length || uploading) return;
@@ -415,8 +453,9 @@ async function uploadImages(input, addImage) {
     try {
       const form = new FormData();
       form.set("image", file);
+      form.set("folder", folder);
       const asset = await api("/api/media", { method: "POST", body: form });
-      library.set(asset.id, asset);
+      library[folder].set(asset.id, asset);
       addImage(asset.id);
     } catch (error) {
       errors.push(`${file.name}: ${error.message}`);
@@ -436,7 +475,7 @@ function setUploading(active) {
 
 byId("upload").addEventListener("change", (event) => {
   const frame = selectedFrame();
-  uploadImages(event.target, (id) => {
+  uploadImages(event.target, "slideshows", (id) => {
     if (frames.includes(frame) && frame.images.length < 100) {
       frame.images.push(id);
       changed();
@@ -446,7 +485,7 @@ byId("upload").addEventListener("change", (event) => {
 
 byId("upload-image").addEventListener("change", (event) => {
   const frame = selectedFrame();
-  uploadImages(event.target, (id) => {
+  uploadImages(event.target, "logos", (id) => {
     if (frames.includes(frame)) {
       frame.image = id;
       updatePreview(frameElements.get(frame.id), frame);
@@ -456,7 +495,7 @@ byId("upload-image").addEventListener("change", (event) => {
 });
 
 byId("upload-background").addEventListener("change", (event) => {
-  uploadImages(event.target, (id) => {
+  uploadImages(event.target, "backgrounds", (id) => {
     background.image = id;
     changed();
   });
@@ -624,8 +663,107 @@ async function pollScreen() {
   }
 }
 
+function setImageLibrary(folders) {
+  library = Object.fromEntries(Object.entries(folders).map(([folder, files]) => [
+    folder, new Map(files.map((entry) => [entry.id, entry])),
+  ]));
+}
+
+function draftUsesFile(folder, id) {
+  if (folder === "backgrounds") return background.image === id;
+  if (folder === "logos") return frames.some((frame) => frame.kind === "image" && frame.image === id);
+  return frames.some((frame) => frame.kind === "slideshow" && frame.images.includes(id));
+}
+
+function fileNotice(message, error = false) {
+  byId("file-notice").textContent = message;
+  byId("file-notice").classList.toggle("error", error);
+}
+
+function renderFileList() {
+  const folder = fileFolder.value;
+  const files = library[folder];
+  fileList.replaceChildren();
+  byId("file-empty").hidden = !fileReady || files.size > 0;
+  if (!fileReady) return;
+  for (const asset of files.values()) {
+    const row = fileList.appendChild(document.createElement("li"));
+    const image = row.appendChild(document.createElement("img"));
+    image.alt = "";
+    image.loading = "lazy";
+    image.src = `/media/${folder}/${asset.id}`;
+
+    const description = row.appendChild(document.createElement("div"));
+    description.appendChild(document.createElement("strong")).textContent = asset.name;
+    const reasons = [];
+    if (asset.published) reasons.push("Published layout");
+    if (asset.layouts?.length) reasons.push(...asset.layouts);
+    if (!reasons.length && draftUsesFile(folder, asset.id)) reasons.push("Open layout");
+    if (reasons.length) {
+      description.appendChild(document.createElement("p")).textContent = `Locked · ${reasons.join(", ")}`;
+    }
+
+    const remove = row.appendChild(document.createElement("button"));
+    remove.type = "button";
+    remove.className = "danger";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete ${asset.name}`);
+    remove.disabled = filePending || reasons.length > 0;
+    remove.addEventListener("click", () => deleteFile(folder, asset));
+  }
+}
+
+async function refreshFileBrowser() {
+  setImageLibrary(await api("/api/media"));
+  renderBackground();
+  renderInspector();
+}
+
+async function deleteFile(folder, asset) {
+  if (filePending || !window.confirm(`Delete “${asset.name}” from this folder?`)) return;
+  filePending = true;
+  renderFileList();
+  try {
+    await api(`/api/media/${folder}/${asset.id}`, { method: "DELETE" });
+    library[folder].delete(asset.id);
+    renderBackground();
+    renderInspector();
+    fileNotice("File deleted.");
+  } catch (error) {
+    fileNotice(error.message, true);
+    await refreshFileBrowser().catch(() => {});
+  } finally {
+    filePending = false;
+    renderFileList();
+  }
+}
+
+byId("open-files").addEventListener("click", async () => {
+  if (filePending) return;
+  filePending = true;
+  fileReady = false;
+  renderFileList();
+  fileBrowser.showModal();
+  fileNotice("Loading files…");
+  try {
+    await refreshFileBrowser();
+    fileReady = true;
+    fileNotice("");
+  } catch (error) {
+    fileNotice(error.message, true);
+  } finally {
+    filePending = false;
+    renderFileList();
+  }
+});
+
+fileFolder.addEventListener("change", () => {
+  fileNotice("");
+  renderFileList();
+});
+
 function loadLibraries(data) {
-  library = new Map(data.library.map((entry) => [entry.id, entry]));
+  setImageLibrary(data.library);
   fonts = new Map(data.fonts.map((entry) => [entry.id, entry]));
 }
 

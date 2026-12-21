@@ -87,7 +87,9 @@ ssh -N -L 8081:127.0.0.1:8081 your-user@your-pi.local
 
 Sign in using the account set by `--admin-password`. Overview shows the Pi's uptime, memory and disk usage. Choose 0°, 90°, 180° or 270° to rotate the local playback page.
 
-On **Content**, add an image, slideshow, website or text frame. Drag frames to position them and use the corner handle to resize them. Use the round handle to rotate a frame. The inspector also has numeric controls. Use **Bring to front** and **Send to back** to arrange overlapping frames. The frame picker lists them from front to back so you can select a covered frame.
+On **Content**, add an image, slideshow, website or text frame. Drag frames to position them and use the corner handle to resize them. Use the round handle to rotate a frame. The inspector also has numeric controls. Drag a frame past an edge or use a negative position to show only part of its content. The editor dims the area beyond the TV, where the player clips the frame. The frame list shows the order from front to back. Select a name to edit that frame, or use its arrows to move it one layer at a time. **Bring to front** and **Send to back** move the selected frame directly to either end.
+
+**File browser** lists uploads in separate Logos, Backgrounds and Slideshows folders. Image frames use Logos. Uploads stay in the folder for the control used to add them. Files used by a saved or published layout are locked against deletion. The browser also protects files in the open editor layout. To free a locked file, remove it from each listed layout and save or publish the change.
 
 Upload SVG, PNG, JPEG, GIF or WebP images. SVG artwork should be self-contained. Choose **Fit** to show the full image or **Fill** to cover the frame. Slideshows play images in the selected order. A website frame uses a sandboxed iframe and requires a site that allows embedding. Set its refresh interval to 0 to disable the timer or 5–86,400 seconds for automatic reloads.
 

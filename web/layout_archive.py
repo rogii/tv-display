@@ -7,8 +7,8 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from zlib import error as ZlibError
 
 from layout_assets import (
-    FONT_LIBRARY_LIMIT, FONT_OUTPUT_LIMIT, MAX_LIBRARY, MAX_UPLOAD, asset_name,
-    font_id, image_id, image_type, sanitize_font, store_font, store_image,
+    FONT_LIBRARY_LIMIT, FONT_OUTPUT_LIMIT, MAX_LIBRARY, MAX_UPLOAD, MEDIA_FOLDERS, asset_name,
+    font_id, image_id, image_type, media_references, sanitize_font, store_font, store_image,
 )
 
 MANIFEST = "layout.json"
@@ -16,36 +16,69 @@ MANIFEST_LIMIT = 2 * 1024 * 1024
 ARCHIVE_LIMIT = MAX_LIBRARY + FONT_LIBRARY_LIMIT + 2 * MANIFEST_LIMIT
 
 
-def references(layout, builtin_fonts):
-    media = {layout["background"]["image"]} - {None}
-    fonts = set()
-    for frame in layout["frames"]:
-        if frame["kind"] == "image" and frame["image"]:
-            media.add(frame["image"])
-        elif frame["kind"] == "slideshow":
-            media.update(frame["images"])
-        elif frame["kind"] == "text" and frame["font"] not in builtin_fonts:
-            fonts.add(frame["font"])
-    return media, fonts
+def uploaded_fonts(layout, builtin_fonts):
+    return {frame["font"] for frame in layout["frames"]
+            if frame["kind"] == "text" and frame["font"] not in builtin_fonts}
 
 
 def write_archive(db, layout, builtin_fonts):
-    media, fonts = references(layout, builtin_fonts)
+    media = media_references(layout)
+    fonts = uploaded_fonts(layout, builtin_fonts)
     stream = tempfile.TemporaryFile()
     try:
-        manifest = {"format": "tv-display-layout", "version": 1, "layout": layout, "media": {}, "fonts": {}}
+        manifest = {"format": "tv-display-layout", "version": 2, "layout": layout, "media": {}, "fonts": {}}
         with ZipFile(stream, "w") as archive:
-            for table, column, ids in (("media", "image", media), ("fonts", "data", fonts)):
-                for asset_id in sorted(ids):
-                    row = db.execute(f"SELECT name, {column} FROM {table} WHERE id = ?", (asset_id,)).fetchone()
-                    manifest[table][asset_id] = row["name"]
-                    archive.writestr(f"{table}/{asset_id}", row[column])
+            for folder, ids in media.items():
+                manifest["media"][folder] = {
+                    asset_id: db.execute("SELECT name FROM media_folders WHERE folder = ? AND id = ?",
+                                         (folder, asset_id)).fetchone()["name"]
+                    for asset_id in sorted(ids)
+                }
+            for asset_id in sorted(set().union(*media.values())):
+                row = db.execute("SELECT image FROM media WHERE id = ?", (asset_id,)).fetchone()
+                archive.writestr(f"media/{asset_id}", row["image"])
+            for asset_id in sorted(fonts):
+                row = db.execute("SELECT name, data FROM fonts WHERE id = ?", (asset_id,)).fetchone()
+                manifest["fonts"][asset_id] = row["name"]
+                archive.writestr(f"fonts/{asset_id}", row["data"])
             archive.writestr(MANIFEST, json.dumps(manifest), compress_type=ZIP_DEFLATED)
         stream.seek(0)
         return stream
     except BaseException:
         stream.close()
         raise
+
+
+def is_named_assets(assets):
+    return isinstance(assets, dict) and all(isinstance(name, str) for name in assets.values())
+
+
+def unpack_manifest(manifest, builtin_fonts, validate_layout):
+    if (not isinstance(manifest, dict) or manifest.get("format") != "tv-display-layout"
+            or type(manifest.get("version")) is not int or manifest["version"] not in (1, 2)):
+        raise ValueError("Choose a supported TV Display layout ZIP.")
+    media, fonts = manifest.get("media"), manifest.get("fonts")
+    if not is_named_assets(fonts):
+        raise ValueError("The layout ZIP has an invalid font list.")
+    allowed_fonts = set(builtin_fonts) | set(fonts)
+    if manifest["version"] == 1:
+        if not is_named_assets(media):
+            raise ValueError("The layout ZIP has an invalid image list.")
+        layout = validate_layout(manifest.get("layout"), dict.fromkeys(MEDIA_FOLDERS, media), allowed_fonts)
+        used = media_references(layout)
+        if set().union(*used.values()) != set(media):
+            raise ValueError("The layout ZIP must contain each referenced upload.")
+        media = {folder: {key: media[key] for key in ids} for folder, ids in used.items()}
+    else:
+        if (not isinstance(media, dict) or set(media) != set(MEDIA_FOLDERS)
+                or not all(is_named_assets(assets) for assets in media.values())):
+            raise ValueError("The layout ZIP has an invalid image folder list.")
+        layout = validate_layout(manifest.get("layout"), media, allowed_fonts)
+        if media_references(layout) != {folder: set(assets) for folder, assets in media.items()}:
+            raise ValueError("The layout ZIP must contain each referenced upload.")
+    if uploaded_fonts(layout, builtin_fonts) != set(fonts):
+        raise ValueError("The layout ZIP must contain each referenced font upload.")
+    return layout, media, fonts
 
 
 def read_member(archive, path, limit):
@@ -62,29 +95,23 @@ def read_archive(db, stream, builtin_fonts, validate_layout):
     try:
         with ZipFile(stream) as archive:
             manifest = json.loads(read_member(archive, MANIFEST, MANIFEST_LIMIT))
-            if (not isinstance(manifest, dict) or manifest.get("format") != "tv-display-layout"
-                    or type(manifest.get("version")) is not int or manifest["version"] != 1):
-                raise ValueError("Choose a supported TV Display layout ZIP.")
-            media, fonts = manifest.get("media"), manifest.get("fonts")
-            if any(not isinstance(assets, dict) or any(not isinstance(name, str) for name in assets.values())
-                   for assets in (media, fonts)):
-                raise ValueError("The layout ZIP has an invalid asset list.")
-            layout = validate_layout(manifest.get("layout"), media, set(builtin_fonts) | set(fonts))
-            if references(layout, builtin_fonts) != (set(media), set(fonts)):
-                raise ValueError("The layout ZIP must contain each referenced upload.")
-            paths = {MANIFEST} | {f"media/{key}" for key in media} | {f"fonts/{key}" for key in fonts}
+            layout, media, fonts = unpack_manifest(manifest, builtin_fonts, validate_layout)
+            media_ids = set().union(*media.values())
+            paths = {MANIFEST} | {f"media/{key}" for key in media_ids} | {f"fonts/{key}" for key in fonts}
             if set(archive.namelist()) != paths or len(archive.infolist()) != len(paths):
                 raise ValueError("The layout ZIP has missing or unexpected files.")
-            if (sum(archive.getinfo(f"media/{key}").file_size for key in media) > MAX_LIBRARY
+            if (sum(archive.getinfo(f"media/{key}").file_size for key in media_ids) > MAX_LIBRARY
                     or sum(archive.getinfo(f"fonts/{key}").file_size for key in fonts) > FONT_LIBRARY_LIMIT):
                 raise ValueError("The assets in the layout ZIP exceed the library limits.")
 
-            for key, name in media.items():
+            for key in sorted(media_ids):
                 data = read_member(archive, f"media/{key}", MAX_UPLOAD)
                 if image_id(data) != key:
                     raise ValueError("An image in the layout ZIP is damaged.")
-                name = asset_name(name, 128, "Image")
-                store_image(db, name, image_type(data), data)
+                mime = image_type(data)
+                for folder, assets in media.items():
+                    if key in assets:
+                        store_image(db, folder, asset_name(assets[key], 128, "Image"), mime, data)
 
             imported_fonts = {}
             sanitizer = shutil.which("ots-sanitize") if fonts else None

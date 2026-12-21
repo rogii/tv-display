@@ -24,13 +24,14 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 
 import software_updates
-from layout_archive import ARCHIVE_LIMIT, read_archive, references, write_archive
+from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
 from layout_assets import (
-    FONT_INPUT_LIMIT, MAX_UPLOAD, SVG_MIME, LibraryFull, asset_name,
-    image_type, sanitize_font, store_font, store_image,
+    FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
+    image_type, media_references, sanitize_font, store_font, store_image,
 )
 
 ROTATIONS = (0, 90, 180, 270)
+FRAME_LIMIT = 2000
 HDMI_MODE = Path("/run/tv-display-kiosk/hdmi-mode")
 DEFAULT_BACKGROUND = {"color": "#080e12", "image": None}
 FONT_DIR = Path("/usr/share/fonts/truetype")
@@ -106,6 +107,35 @@ def display_settings(db):
             "background": json.loads(row["background"]) if row["background"] else DEFAULT_BACKGROUND}
 
 
+def stored_layouts(db):
+    yield None, display_settings(db)
+    for row in db.execute("SELECT name, layout FROM saved_layouts ORDER BY name COLLATE NOCASE"):
+        yield row["name"], json.loads(row["layout"])
+
+
+def media_usage(db):
+    usage = {}
+    for name, layout in stored_layouts(db):
+        for folder, ids in media_references(layout).items():
+            for asset_id in ids:
+                usage.setdefault((folder, asset_id), []).append(name)
+    return usage
+
+
+def migrate_media_folders(db):
+    # Legacy assets have no category. Copy the file entry into every folder
+    # already using it, and keep unassigned uploads in the slideshow library.
+    db.executemany(
+        "INSERT OR IGNORE INTO media_folders (folder, id, name) SELECT ?, id, name FROM media WHERE id = ?",
+        media_usage(db),
+    )
+    db.execute(
+        "INSERT INTO media_folders (folder, id, name) "
+        "SELECT 'slideshows', id, name FROM media "
+        "WHERE NOT EXISTS (SELECT 1 FROM media_folders WHERE media_folders.id = media.id)"
+    )
+
+
 def screen_size(rotation):
     try:
         width, height = (int(value) for value in HDMI_MODE.read_text().split())
@@ -149,9 +179,9 @@ def validate_frames(value, library, fonts):
         minimum = 10 if kind == "image" else 50
         x, y, width, height = (frame.get(key) for key in ("x", "y", "w", "h"))
         if (any(type(n) is not int for n in (x, y, width, height))
-                or not (0 <= x and 0 <= y and minimum <= width and minimum <= height
-                        and x + width <= 1000 and y + height <= 1000)):
-            raise ValueError("Frames must fit inside the display.")
+                or not (-FRAME_LIMIT <= x <= FRAME_LIMIT and -FRAME_LIMIT <= y <= FRAME_LIMIT
+                        and minimum <= width <= FRAME_LIMIT and minimum <= height <= FRAME_LIMIT)):
+            raise ValueError(f"Choose positions from −200% to 200% and frame dimensions from {minimum / 10:g}% to 200%.")
         angle = frame.get("angle", 0)
         if type(angle) is not int or not -180 <= angle <= 180:
             raise ValueError("Choose a frame rotation between −180° and 180°.")
@@ -161,14 +191,14 @@ def validate_frames(value, library, fonts):
             seconds = frame.get("seconds")
             fit = frame.get("fit")
             if (not isinstance(images, list) or len(images) > 100
-                    or any(not isinstance(image, str) or image not in library for image in images)
+                    or any(not isinstance(image, str) or image not in library["slideshows"] for image in images)
                     or type(seconds) is not int or not 1 <= seconds <= 300
                     or fit not in ("cover", "contain")):
                 raise ValueError("Choose uploaded images and a slide duration from 1 to 300 seconds.")
             clean.update(images=images, seconds=seconds, fit=fit)
         elif kind == "image":
             image, fit = frame.get("image"), frame.get("fit")
-            if image is not None and (not isinstance(image, str) or image not in library):
+            if image is not None and (not isinstance(image, str) or image not in library["logos"]):
                 raise ValueError("Choose an uploaded image.")
             if fit not in ("contain", "cover"):
                 raise ValueError("Choose an image fit.")
@@ -213,7 +243,7 @@ def validate_layout(payload, library, fonts, fallback=None):
         raise ValueError("Choose 0°, 90°, 180° or 270°.")
     return dict(rotation=rotation, frames=validate_frames(payload.get("frames"), library, fonts),
                 background=validate_background(payload.get("background", fallback["background"] if fallback else None),
-                                               library))
+                                               library["backgrounds"]))
 
 
 def host_status():
@@ -244,6 +274,11 @@ def create_app():
             CREATE TABLE IF NOT EXISTS media (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, image BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS media_folders (
+                folder TEXT NOT NULL CHECK (folder IN ('logos', 'backgrounds', 'slideshows')),
+                id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (folder, id)
+            );
+            CREATE INDEX IF NOT EXISTS media_folders_id ON media_folders (id);
             CREATE TABLE IF NOT EXISTS saved_layouts (
                 name TEXT PRIMARY KEY, layout TEXT NOT NULL
             );
@@ -254,6 +289,7 @@ def create_app():
         db.execute("BEGIN IMMEDIATE")
         if not any(row["name"] == "background" for row in db.execute("PRAGMA table_info(display)")):
             db.execute("ALTER TABLE display ADD COLUMN background TEXT")
+        migrate_media_folders(db)
 
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=MAX_UPLOAD + 65536, MAX_FORM_PARTS=8)
@@ -281,9 +317,15 @@ def create_app():
             return {"error": "Upload one font at a time, up to 4 MiB."}, 413
         return {"error": "Upload one image at a time, up to 12 MiB."}, 413
 
-    def media_response(media_id):
+    def media_response(media_id, folder=None):
         with database(db_path) as db:
-            asset = db.execute("SELECT name, mime, image FROM media WHERE id = ?", (media_id,)).fetchone()
+            if folder is None:
+                asset = db.execute("SELECT name, mime, image FROM media WHERE id = ?", (media_id,)).fetchone()
+            else:
+                asset = db.execute(
+                    "SELECT media_folders.name, media.mime, media.image FROM media_folders JOIN media USING (id) "
+                    "WHERE folder = ? AND id = ?", (folder, media_id),
+                ).fetchone()
         if not asset:
             abort(404)
         return send_file(io.BytesIO(asset["image"]), mimetype=asset["mime"],
@@ -324,8 +366,7 @@ def create_app():
         def player_media(media_id):
             with database(db_path) as db:
                 settings = display_settings(db)
-            media, _ = references(settings, BUILTIN_FONTS)
-            if str(media_id) not in media:
+            if not any(str(media_id) in ids for ids in media_references(settings).values()):
                 abort(404)
             return media_response(str(media_id))
 
@@ -356,7 +397,7 @@ def create_app():
 
     @app.before_request
     def check_form_token():
-        if request.method in ("POST", "PUT"):
+        if request.method in ("POST", "PUT", "DELETE"):
             supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf", "")
             expected = session.get("csrf")
             if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
@@ -410,7 +451,7 @@ def create_app():
     @app.get("/content")
     @signed_in
     def content():
-        return render_template("content.html", section="content")
+        return render_template("content.html", section="content", frame_limit=FRAME_LIMIT)
 
     @app.get("/api/status")
     @signed_in
@@ -453,17 +494,22 @@ def create_app():
             rotation = db.execute("SELECT rotation FROM display WHERE id = 1").fetchone()["rotation"]
         return screen_size(rotation)
 
+    def image_library(db):
+        folders = {folder: [] for folder in MEDIA_FOLDERS}
+        for row in db.execute("SELECT folder, id, name FROM media_folders ORDER BY rowid DESC"):
+            folders[row["folder"]].append(dict(id=row["id"], name=row["name"]))
+        return folders
+
     def libraries(db):
-        media = db.execute("SELECT id, name FROM media ORDER BY rowid DESC").fetchall()
         fonts = db.execute("SELECT id, name FROM fonts ORDER BY rowid DESC").fetchall()
-        return dict(library=[dict(asset) for asset in media],
+        return dict(library=image_library(db),
                     fonts=[dict(id=font_id, name=face[0]) for font_id, face in BUILTIN_FONTS.items()]
                     + [dict(asset) for asset in fonts])
 
     def validate_editor_layout(db, payload, fallback=None):
         assets = libraries(db)
-        return validate_layout(payload, {asset["id"] for asset in assets["library"]},
-                               {asset["id"] for asset in assets["fonts"]}, fallback)
+        media = {folder: {asset["id"] for asset in files} for folder, files in assets["library"].items()}
+        return validate_layout(payload, media, {asset["id"] for asset in assets["fonts"]}, fallback)
 
     def saved_layout_names(db):
         return [row["name"] for row in db.execute("SELECT name FROM saved_layouts ORDER BY name COLLATE NOCASE")]
@@ -484,6 +530,7 @@ def create_app():
         if not isinstance(payload, dict) or type(payload.get("revision")) is not int:
             return {"error": "Layout data is invalid."}, 400
         with database(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
             try:
                 layout = validate_editor_layout(db, payload, display_settings(db))
             except (ValueError, AttributeError, TypeError) as error:
@@ -514,6 +561,7 @@ def create_app():
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
             return {"error": "Enter a layout name of up to 80 characters."}, 400
         with database(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
             try:
                 layout = validate_editor_layout(db, payload)
             except (ValueError, AttributeError, TypeError) as error:
@@ -526,6 +574,7 @@ def create_app():
     @signed_in
     def export_layout():
         with database(db_path) as db:
+            db.execute("BEGIN")
             try:
                 layout = validate_editor_layout(db, request.get_json())
             except (ValueError, AttributeError, TypeError) as error:
@@ -564,9 +613,42 @@ def create_app():
                        (rotation, rotation))
             return display_settings(db)
 
+    @app.get("/api/media")
+    @signed_in
+    def browse_media():
+        with database(db_path) as db:
+            db.execute("BEGIN")
+            folders = image_library(db)
+            usage = media_usage(db)
+        for folder, files in folders.items():
+            for asset in files:
+                references = usage.get((folder, asset["id"]), [])
+                asset.update(published=None in references, layouts=[name for name in references if name is not None])
+        return folders
+
+    @app.delete("/api/media/<folder>/<uuid:media_id>")
+    @signed_in
+    def delete_media(folder, media_id):
+        if folder not in MEDIA_FOLDERS:
+            abort(404)
+        asset_id = str(media_id)
+        with database(db_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if media_usage(db).get((folder, asset_id)):
+                return {"error": "This file is locked by a saved or published layout."}, 409
+            removed = db.execute("DELETE FROM media_folders WHERE folder = ? AND id = ?", (folder, asset_id))
+            if not removed.rowcount:
+                return {"error": "This file is no longer in the folder."}, 404
+            db.execute("DELETE FROM media WHERE id = ? AND NOT EXISTS (SELECT 1 FROM media_folders WHERE id = ?)",
+                       (asset_id, asset_id))
+        return {"deleted": asset_id}
+
     @app.post("/api/media")
     @signed_in
     def upload():
+        folder = request.form.get("folder", "slideshows")
+        if folder not in MEDIA_FOLDERS:
+            return {"error": "Choose a file folder."}, 400
         asset = request.files.get("image")
         if not asset or not asset.filename:
             return {"error": "Choose an image to upload."}, 400
@@ -578,7 +660,7 @@ def create_app():
             name = asset_name(asset.filename, 128, "Image")
             with database(db_path) as db:
                 db.execute("BEGIN IMMEDIATE")
-                return store_image(db, name, mime, data)
+                return store_image(db, folder, name, mime, data)
         except LibraryFull as error:
             return {"error": str(error)}, 413
         except ValueError as error:
@@ -588,6 +670,13 @@ def create_app():
     @signed_in
     def admin_media(media_id):
         return media_response(str(media_id))
+
+    @app.get("/media/<folder>/<uuid:media_id>")
+    @signed_in
+    def admin_folder_media(folder, media_id):
+        if folder not in MEDIA_FOLDERS:
+            abort(404)
+        return media_response(str(media_id), folder)
 
     @app.get("/fonts/<font_id>")
     @signed_in
