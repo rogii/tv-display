@@ -673,8 +673,28 @@ def create_app():
         if type(rotation) is not int or rotation not in ROTATIONS:
             return {"error": "Choose 0°, 90°, 180° or 270°."}, 400
         with database(db_path) as db:
-            db.execute("UPDATE display SET rotation = ?, revision = revision + 1 WHERE id = 1 AND rotation <> ?",
-                       (rotation, rotation))
+            db.execute("BEGIN IMMEDIATE")
+            settings = display_settings(db)
+            previous = settings["rotation"]
+            if previous == rotation:
+                return settings
+            frames = settings["frames"]
+            if (previous - rotation) % 180:
+                old_screen = screen_size(previous)
+                new_width, new_height = old_screen["height"], old_screen["width"]
+                for frame in frames:
+                    width = frame["w"] * old_screen["width"] / new_width
+                    height = frame["h"] * old_screen["height"] / new_height
+                    minimum = 10 if frame["kind"] == "image" else 50
+                    lower = max(minimum / width, minimum / height)
+                    upper = min(FRAME_LIMIT / width, FRAME_LIMIT / height)
+                    if lower > upper:
+                        return {"error": "A frame's proportions exceed the supported size in this orientation."}, 400
+                    scale = min(max(1, lower), upper)
+                    frame["w"] = round(width * scale)
+                    frame["h"] = round(height * scale)
+            db.execute("UPDATE display SET rotation = ?, frames = ?, revision = revision + 1 WHERE id = 1",
+                       (rotation, json.dumps(frames)))
             return display_settings(db)
 
     @app.get("/api/media")
