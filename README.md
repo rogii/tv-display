@@ -17,7 +17,65 @@ Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with private remote administ
    sudo bash install.sh --tailscale
    ```
 
-The kiosk starts immediately and at boot. A fresh install opens the local display at `http://127.0.0.1:8080/`. To point it directly at a different site, pass `--url 'https://example.com/'`. Updates retain an existing kiosk URL unless you pass `--url`.
+The kiosk starts immediately and at boot. A fresh install opens the local display at `http://127.0.0.1:8080/`. To point it directly at a different site, pass `--url 'https://example.com/'`. Reinstalling retains an existing kiosk URL unless you pass `--url`.
+
+## Software updates
+
+Obtain the trusted release public key for your channel from the release operator. Enable updates on a new or existing Pi from a current checkout.
+
+```sh
+sudo bash install.sh --release-key /path/to/release-public.pem
+```
+
+The installer registers the production key by default. To trust the dev channel, run it with `--channel dev` and the trusted dev public key. You can enroll both keys on the same display. The installer stores each key separately under `/etc/tv-display` and preserves them when you rerun setup.
+
+```sh
+sudo bash install.sh --channel dev --release-key /path/to/dev-release-public.pem
+```
+
+The public key for this repository's dev signing environment is available in [device-updates/keys/dev-release-public.pem](device-updates/keys/dev-release-public.pem).
+
+On **Overview → Software updates**, check the installed version, select a release and choose **Queue update**. The Pi checks GitHub for releases every five minutes and picks up queued updates within roughly 20 seconds when idle. **Release notes** links to the selected GitHub release. Update status may be briefly unavailable during the service restart.
+
+Enable **Show dev releases** on Overview to include dev builds in the release list when a dev key is installed. It starts enabled on a display first enrolled in dev. The admin header shows a **Dev build** tag while a dev version is running. To switch back, turn off the toggle and queue a production release. The last successfully installed production release is eligible again when it is still the display's highest production sequence.
+
+The Pi verifies the archive signature against its installed public key and matches the signed version and channel to the selected release. It then switches application directories and checks the player, admin when configured, and kiosk services. After a failed health check or interrupted activation, it restores the previous application. A rolled-back activation consumes its release sequence. Publish a fix with a higher sequence to try again.
+
+The layout, fonts, media, admin login, Tailscale configuration and kiosk URL live outside the release directories. The local installer maintains system services, OS dependencies and the updater itself. Re-running it on a Pi with a signed application preserves the installed application. Keep database changes compatible with the previous release so the restored application can read existing content.
+
+### Start a new Pi from a signed release
+
+Download `tv-<sequence>.zip` and its `.zip.sig` from the chosen GitHub release. The example installs production sequence 1 from a directory containing both downloads and the public key obtained from the release operator. [GitHub releases](https://github.com/rogii/tv-display/releases)
+
+```sh
+sudo apt-get install -y --no-install-recommends openssl unzip
+setup_dir=$(mktemp -d)
+openssl dgst -sha256 -verify release-public.pem -signature tv-1.zip.sig tv-1.zip &&
+  unzip tv-1.zip -d "$setup_dir" &&
+  sudo bash "$setup_dir/install.sh" --release-key release-public.pem
+```
+
+For a dev archive, include `--channel dev` in the installer command. Then use the extracted installer with `--admin-password` and `--tailscale` as in the source installation. On an enrolled Pi, select the desired signed release in Overview.
+
+### Build and publish releases
+
+In GitHub, create the `device-release-dev` and `device-release-production` environments. Give each a distinct `TV_DISPLAY_RELEASE_PRIVATE_KEY` secret with a PEM signing key and a `TV_DISPLAY_RELEASE_PUBLIC_KEY_SHA256` variable with the SHA-256 fingerprint of the DER-encoded public key. Configure required reviewers for production and limit which branches may sign in each environment. Keep the signing private keys off the Pis.
+
+```sh
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release-private.pem
+openssl pkey -in release-private.pem -pubout -out release-public.pem
+openssl pkey -pubin -in release-public.pem -outform DER | openssl dgst -sha256
+```
+
+Run **Actions → Device releases → Run workflow** and enter the channel, increasing sequence and semantic version. Use a prerelease label such as `1.0.0-rc.1` for dev and a stable label such as `1.0.0` for production. The channels track independent sequences. Test the dev release on a Pi and use the same commit SHA when signing production from `main`. GitHub publishes the signed assets and generated release notes under `device-<channel>-tv-<sequence>-v<version>`.
+
+To package a committed revision locally, use the same builder with the appropriate channel key.
+
+```sh
+python3 device-updates/build-release.py 1 HEAD /path/to/release-private.pem tv-1.zip \
+  --channel dev --semver 1.0.0-rc.1
+```
 
 ## Admin and content
 
@@ -53,6 +111,8 @@ Open the printed HTTPS address from a device connected to your tailnet, then use
 systemctl status tv-display-kiosk.service
 sudo journalctl -b -u tv-display-kiosk.service
 systemctl status tv-display-player.service tv-display-admin.service
+systemctl status tv-display-updater.timer
+sudo journalctl -u tv-display-updater.service
 systemctl status tailscaled.service
 tailscale status
 sudo tailscale serve status

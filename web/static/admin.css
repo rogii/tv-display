@@ -135,3 +135,12 @@ legend, .hint { color: var(--muted); font-size: .8rem; }
   .topbar form { margin-left: auto; }
   .page-heading { align-items: start; flex-direction: column; }
 }
+
+.software-versions, .software-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
+.software-versions dt { font-size: .875rem; }
+.software-versions dd { margin: .25rem 0 0; font-weight: 600; }
+.software-update-actions { margin-top: .5rem; }
+.software-toggle { display: flex; align-items: center; gap: .6rem; width: fit-content; }
+.software-toggle input { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
+.software-hint { margin: .35rem 0 0; font-size: .875rem; }
+.dev-build-tag { border: 1px solid #efae63; color: #ffc98a; border-radius: .3rem; padding: .18rem .4rem; font-size: .7rem; white-space: nowrap; }
