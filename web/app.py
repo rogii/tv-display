@@ -27,6 +27,8 @@ from flask import (
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 
+import software_updates
+
 ROTATIONS = (0, 90, 180, 270)
 IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
 MAX_UPLOAD = 12 * 1024 * 1024
@@ -193,6 +195,7 @@ def host_status():
 def create_app():
     role = os.environ.get("TV_DISPLAY_ROLE", "admin")
     db_path = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/tv-display")) / "display.sqlite3"
+    installed = software_updates.read_json(Path(__file__).resolve().parents[1] / "release.json")
     with database(db_path) as db:
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript("""
@@ -255,6 +258,12 @@ def create_app():
         return send_file(io.BytesIO(font["data"]), mimetype=font["mime"], etag=font_id, max_age=86400)
 
     if role == "player":
+        @app.get("/healthz")
+        def health():
+            with database(db_path) as db:
+                display_settings(db)
+            return installed
+
         @app.get("/")
         def display():
             return render_template("player.html")
@@ -297,7 +306,8 @@ def create_app():
 
     @app.context_processor
     def form_token():
-        return {"csrf": session.setdefault("csrf", secrets.token_urlsafe(32))}
+        return {"csrf": session.setdefault("csrf", secrets.token_urlsafe(32)),
+                "dev_build": installed.get("channel") == "dev"}
 
     @app.before_request
     def check_form_token():
@@ -361,6 +371,35 @@ def create_app():
     @signed_in
     def status():
         return host_status()
+
+    @app.get("/api/software-updates")
+    @signed_in
+    def update_status():
+        return software_updates.get_status(db_path.with_name("update-request.json"), installed)
+
+    @app.put("/api/software-updates")
+    @signed_in
+    def queue_update():
+        payload = request.get_json()
+        tag = payload.get("tag") if isinstance(payload, dict) else None
+        if not isinstance(tag, str) or not 1 <= len(tag) <= 165:
+            return {"error": "Choose a release to install."}, 400
+        try:
+            return software_updates.change(db_path.with_name("update-request.json"), installed, tag=tag), 202
+        except ValueError as error:
+            return {"error": str(error)}, 409
+
+    @app.put("/api/software-updates/preferences")
+    @signed_in
+    def update_preferences():
+        payload = request.get_json()
+        dev = payload.get("dev") if isinstance(payload, dict) else None
+        if type(dev) is not bool:
+            return {"error": "Choose whether to show dev releases."}, 400
+        try:
+            return software_updates.change(db_path.with_name("update-request.json"), installed, dev=dev)
+        except ValueError as error:
+            return {"error": str(error)}, 409
 
     @app.get("/api/screen")
     @signed_in

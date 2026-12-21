@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Overview{% endblock %}
-{% block scripts %}<script type="module" src="{{ url_for('static', filename='dashboard.js') }}"></script>{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='dashboard.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='software-updates.js') }}"></script>
+{% endblock %}
 {% block content %}
 <main class="workspace dashboard">
   <div class="page-heading">
@@ -20,6 +23,28 @@
       {% endfor %}
     </div>
     <p class="notice" role="status" id="notice"></p>
+  </section>
+  <section class="panel rotation-panel">
+    <h2>Software updates</h2>
+    <dl class="software-versions">
+      <div><dt>Installed version</dt><dd id="installed-release">—</dd></div>
+      <div><dt>Installed channel</dt><dd id="release-channel">—</dd></div>
+    </dl>
+    <label class="software-toggle">
+      <input type="checkbox" role="switch" id="include-dev-releases" aria-describedby="dev-release-help" disabled>
+      <span>Show dev releases</span>
+    </label>
+    <p id="dev-release-help" class="software-hint"></p>
+    <p class="notice" role="status" id="update-status">Checking update status…</p>
+    <form id="software-update-form" hidden>
+      <label for="available-releases">Release</label>
+      <div class="software-update-actions">
+        <select id="available-releases" required></select>
+        <button class="primary" type="submit">Queue update</button>
+        <a id="release-notes" target="_blank" rel="noopener noreferrer">Release notes</a>
+      </div>
+    </form>
+    <p class="notice error" role="status" id="update-error"></p>
   </section>
 </main>
 {% endblock %}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Check for and install signed TV Display releases
+Wants=network-online.target
+After=network-online.target tv-display-player.service
+ConditionPathExists=/etc/tv-display/updates.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/tv-display-updater/updater.py
+TimeoutStartSec=240
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/local/lib/tv-display /var/lib/tv-display-updater
+PrivateTmp=yes

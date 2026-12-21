@@ -11,7 +11,7 @@
 <body>
   {% if section %}
   <header class="topbar">
-    <a class="brand" href="{{ url_for('dashboard') }}"><span class="display-mark" aria-hidden="true"></span> TV Display</a>
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="display-mark" aria-hidden="true"></span> TV Display <span class="dev-build-tag" id="dev-build-tag"{% if not dev_build %} hidden{% endif %}>Dev build</span></a>
     <nav aria-label="Administration">
       <a href="{{ url_for('dashboard') }}"{% if section == 'dashboard' %} aria-current="page"{% endif %}>Overview</a>
       <a href="{{ url_for('content') }}"{% if section == 'content' %} aria-current="page"{% endif %}>Content</a>
