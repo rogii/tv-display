@@ -27,6 +27,24 @@ if [[ -n ${RUNTIME_DIRECTORY:-} && -n ${WAYLAND_DISPLAY:-} ]]; then
             sleep 5
         done
     ) &
+    if command -v grim >/dev/null && id -Gn | tr ' ' '\n' | grep -qx tv-preview; then
+        (
+            umask 077
+            # Only publish successful HDMI captures, readable by the authenticated admin service.
+            screenshot="$RUNTIME_DIRECTORY/screenshot.png"
+            while kill -0 "$kiosk_pid" 2>/dev/null; do
+                output=$(LC_ALL=C timeout 3 wayland-info -i wl_output 2>/dev/null |
+                    awk '/^[[:space:]]+name: HDMI-/ && !found { print $2; found = 1 }') || output=
+                if [[ -n $output ]] && timeout 8 grim -o "$output" -s 0.5 -t png "$screenshot.next" 2>/dev/null &&
+                    chgrp tv-preview "$screenshot.next" && chmod 0640 "$screenshot.next"; then
+                    mv -f "$screenshot.next" "$screenshot"
+                else
+                    rm -f "$screenshot.next"
+                fi
+                sleep 30
+            done
+        ) &
+    fi
 fi
 
 if [[ -x /usr/bin/cog ]]; then

@@ -14,9 +14,10 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from updater import release_label, REQUIRED, RUNTIME_FILE
 
 ROOT = Path(__file__).resolve().parents[1]
-SETUP_FILES = {"install.sh", "device-updates/updater.py", "system/install-cursor-theme",
+SETUP_FILES = {"system/49-tv-display-power.rules", "install.sh", "device-updates/updater.py", "system/install-cursor-theme",
                "system/tv-display.pam", "system/tv-display-updater.service", "system/tv-display-updater.timer",
                "system/tv-display-player.service", "system/tv-display-admin.service", "system/tv-display-kiosk.service"}
+ADMIN_FILES = {"web/host_metrics.py", "web/templates/host.html", "web/static/host.js", "web/static/header.js"}
 PATHS = ("install.sh", "system", "web", "device-updates/updater.py")
 
 
@@ -48,7 +49,7 @@ def main():
     tree = subprocess.check_output(["git", "-C", ROOT, "archive", revision, "--", *PATHS])
     with tarfile.open(fileobj=io.BytesIO(tree)) as archive:
         names = {member.name for member in archive if member.isfile()}
-        if not ((REQUIRED - {"release.json"}) | SETUP_FILES) <= names:
+        if not ((REQUIRED - {"release.json"}) | SETUP_FILES | ADMIN_FILES) <= names:
             parser.error("The revision is missing required application or installer files.")
         with ZipFile(args.output, "x") as bundle:
             add_file(bundle, "release.json", json.dumps(metadata))

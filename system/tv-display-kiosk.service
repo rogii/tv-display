@@ -9,6 +9,7 @@ StartLimitIntervalSec=0
 
 [Service]
 User=tv-kiosk
+SupplementaryGroups=tv-preview
 RuntimeDirectory=tv-display-kiosk
 PAMName=tv-display
 Environment=XDG_SESSION_TYPE=wayland
