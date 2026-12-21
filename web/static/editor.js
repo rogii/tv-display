@@ -351,11 +351,21 @@ function refreshSelected() {
   renderInspector();
 }
 
+function newFrameId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  // randomUUID is unavailable on the Pi's plain HTTP LAN address.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 for (const button of addButtons) {
   button.addEventListener("click", () => {
     const kind = button.dataset.add;
     const offset = (Math.floor(frames.length / 4) % 4) * 20;
-    const frame = { id: crypto.randomUUID(), kind, name: frameNames[kind], angle: 0,
+    const frame = { id: newFrameId(), kind, name: frameNames[kind], angle: 0,
       x: 60 + (frames.length % 2) * 460 + offset,
       y: 60 + (Math.floor(frames.length / 2) % 2) * 460 + offset, w: 420, h: 380 };
     if (kind === "web") Object.assign(frame, { url: "", refresh: 0 });
