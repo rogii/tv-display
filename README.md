@@ -1,6 +1,6 @@
 # TV display
 
-Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with private remote administration through Tailscale Serve. The installer uses Raspberry Pi OS Lite, Cage and Chromium.
+Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with private remote administration through Tailscale Serve. The installer uses Raspberry Pi OS Lite, Cage and Cog.
 
 ## Install on the Pi
 
