@@ -121,7 +121,7 @@ label input, label select, label textarea {
   border: 1px solid var(--line); padding: .53rem .65rem; font-weight: 450;
 }
 #settings { display: grid; gap: .95rem; margin-top: .9rem; }
-#slide-settings, #text-settings, #image-settings, #web-settings { display: grid; gap: .62rem; }
+#slide-settings, #text-settings, #image-settings, #web-settings, #calendar-settings { display: grid; gap: .62rem; }
 #text-color { height: 2.4rem; width: 4.5rem; padding: .2rem; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 fieldset { margin: 0; border: 1px solid var(--line); padding: .65rem; border-radius: .45rem; }

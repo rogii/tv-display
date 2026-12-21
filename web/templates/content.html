@@ -23,6 +23,7 @@
         <button type="button" data-add="image" disabled>＋ Image</button>
         <button type="button" data-add="slideshow" disabled>＋ Slideshow</button>
         <button type="button" data-add="web" disabled>＋ Website</button>
+        <button type="button" data-add="calendar" disabled>＋ Calendar</button>
         <button type="button" data-add="text" disabled>＋ Text</button>
         <span id="orientation" class="orientation"></span>
       </div>
@@ -73,6 +74,21 @@
           <label>Add from library <select id="library"><option value="">Choose an image…</option></select></label>
           <label class="upload button">Upload images <input type="file" id="upload" multiple accept=".svg,image/jpeg,image/png,image/gif,image/webp"></label>
           <p class="hint">SVG, JPEG, PNG, GIF or WebP. Up to 12 MiB per file.</p>
+        </div>
+        <div id="calendar-settings" hidden>
+          <label>Private subscription link <input type="password" id="calendar-url" autocomplete="new-password" maxlength="4096"{% if not calendar_setup %} disabled{% endif %}></label>
+          <div class="fields">
+            <button type="button" id="set-calendar-url"{% if not calendar_setup %} disabled{% endif %}>Set subscription</button>
+            <button type="button" id="clear-calendar-url">Remove link</button>
+          </div>
+          {% if not calendar_setup %}<p class="hint">Use the HTTPS admin page or an SSH tunnel to change a private subscription.</p>{% endif %}
+          <p class="hint" id="calendar-source-status"></p>
+          <div class="fields">
+            <label>Days ahead <input type="number" id="calendar-days" min="1" max="90" step="1"></label>
+            <label>Maximum events <input type="number" id="calendar-limit" min="1" max="50" step="1"></label>
+          </div>
+          <label>Refresh interval (minutes) <input type="number" id="calendar-minutes" min="1" max="1440" step="1"></label>
+          <label>Time zone <input id="calendar-timezone" placeholder="Europe/Stockholm" maxlength="80"></label>
         </div>
         <div id="text-settings" hidden>
           <label>Text <textarea id="frame-text" rows="3" maxlength="2000"></textarea></label>

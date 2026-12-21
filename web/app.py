@@ -11,6 +11,7 @@ import time
 import uuid
 from collections import deque
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 from threading import Lock
@@ -24,6 +25,7 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 
 import software_updates
+from calendar_feed import CalendarRefresh, calendar_options, calendar_view, subscription_url
 from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
 from layout_assets import (
     FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
@@ -215,6 +217,8 @@ def validate_frames(value, library, fonts):
             if type(refresh) is not int or (refresh != 0 and not 5 <= refresh <= 86400):
                 raise ValueError("Set the website refresh to 0 (off) or 5–86,400 seconds.")
             clean.update(url=url, refresh=refresh)
+        elif kind == "calendar":
+            clean.update(calendar_options(frame))
         elif kind == "text":
             text = frame.get("text")
             font = frame.get("font")
@@ -230,7 +234,7 @@ def validate_frames(value, library, fonts):
                 raise ValueError("Choose a valid text color.")
             clean.update(text=text, font=font, size=size, color=color.lower())
         else:
-            raise ValueError("Choose an image, slideshow, website or text frame.")
+            raise ValueError("Choose an image, slideshow, website, calendar or text frame.")
         frames.append(clean)
     return frames
 
@@ -281,6 +285,10 @@ def create_app():
             CREATE INDEX IF NOT EXISTS media_folders_id ON media_folders (id);
             CREATE TABLE IF NOT EXISTS saved_layouts (
                 name TEXT PRIMARY KEY, layout TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS calendar_sources (
+                id TEXT PRIMARY KEY, url TEXT NOT NULL, attempted INTEGER NOT NULL DEFAULT 0,
+                attempted_zone TEXT, refreshed INTEGER, error TEXT, events TEXT NOT NULL DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS fonts (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
@@ -344,6 +352,8 @@ def create_app():
         return send_file(io.BytesIO(font["data"]), mimetype=font["mime"], etag=font_id, max_age=86400)
 
     if role == "player":
+        calendar_refresh = CalendarRefresh(db_path)
+
         @app.get("/healthz")
         def health():
             with database(db_path) as db:
@@ -356,9 +366,15 @@ def create_app():
 
         @app.get("/api/display")
         def published_layout():
+            now = datetime.now(timezone.utc)
             with database(db_path) as db:
                 settings = display_settings(db)
-            response = jsonify(dict(settings, system=system_values(installed, settings["rotation"])))
+                calendars = [(frame, db.execute("SELECT * FROM calendar_sources WHERE id = ?",
+                                                 (frame["id"],)).fetchone())
+                             for frame in settings["frames"] if frame["kind"] == "calendar"]
+            agenda = {frame["id"]: calendar_view(frame, source, now) for frame, source in calendars}
+            calendar_refresh.schedule(calendars, now)
+            response = jsonify(dict(settings, agenda=agenda, system=system_values(installed, settings["rotation"])))
             response.headers["Cache-Control"] = "no-store"
             return response
 
@@ -448,10 +464,16 @@ def create_app():
     def dashboard():
         return render_template("dashboard.html", section="dashboard")
 
+    def private_calendar_setup():
+        host = urlsplit(request.host_url).hostname
+        local = host in ("localhost", "127.0.0.1", "::1") and request.remote_addr in ("127.0.0.1", "::1")
+        return request.is_secure or local
+
     @app.get("/content")
     @signed_in
     def content():
-        return render_template("content.html", section="content", frame_limit=FRAME_LIMIT)
+        return render_template("content.html", section="content", frame_limit=FRAME_LIMIT,
+                               calendar_setup=private_calendar_setup())
 
     @app.get("/api/status")
     @signed_in
@@ -521,7 +543,8 @@ def create_app():
             settings = display_settings(db)
             return dict(settings, **libraries(db), screen=screen_size(settings["rotation"]),
                         system=system_values(installed, settings["rotation"]), system_fields=SYSTEM_FIELDS,
-                        saved_layouts=saved_layout_names(db))
+                        saved_layouts=saved_layout_names(db),
+                        calendar_sources=[row["id"] for row in db.execute("SELECT id FROM calendar_sources")])
 
     @app.put("/api/layout")
     @signed_in
@@ -543,6 +566,33 @@ def create_app():
             if not updated.rowcount:
                 return {"error": "The display changed in another session. Reload before saving."}, 409
             return display_settings(db)
+
+    @app.put("/api/calendar/<uuid:frame_id>")
+    @signed_in
+    def configure_calendar(frame_id):
+        # The LAN HTTP proxy also connects from loopback. Keep feed secrets
+        # on HTTPS or a localhost SSH forward.
+        if not private_calendar_setup():
+            return {"error": "Use the HTTPS admin address or an SSH tunnel to change a private subscription."}, 403
+        payload = request.get_json()
+        if not isinstance(payload, dict) or "url" not in payload:
+            return {"error": "Enter a calendar subscription link."}, 400
+        url = payload["url"]
+        if url is not None:
+            try:
+                url = subscription_url(url)
+            except ValueError:
+                return {"error": "Enter a valid HTTPS or webcal subscription link."}, 400
+        with database(db_path) as db:
+            if url is None:
+                db.execute("DELETE FROM calendar_sources WHERE id = ?", (str(frame_id),))
+            else:
+                db.execute(
+                    "INSERT INTO calendar_sources (id, url) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET "
+                    "url = excluded.url, events = '[]', attempted = 0, refreshed = NULL, error = NULL "
+                    "WHERE calendar_sources.url <> excluded.url", (str(frame_id), url),
+                )
+        return {"configured": url is not None}
 
     @app.get("/api/layout/saved")
     @signed_in
@@ -595,6 +645,9 @@ def create_app():
                 # Use the spooled upload's file directly for seekable ZIP reads.
                 with open(asset.stream.fileno(), "rb", closefd=False) as package:
                     layout = read_archive(db, package, BUILTIN_FONTS, validate_layout)
+                for frame in layout["frames"]:
+                    if frame["kind"] == "calendar":
+                        frame["id"] = str(uuid.uuid4())
                 return dict(layout, **libraries(db))
         except LibraryFull as error:
             return {"error": str(error)}, 413

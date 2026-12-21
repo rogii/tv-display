@@ -13,7 +13,7 @@ const fileList = byId("file-list");
 const addButtons = [...document.querySelectorAll("[data-add]")];
 const geometry = [...document.querySelectorAll("[data-geometry]")];
 const frameElements = new Map();
-const frameNames = { image: "Image", slideshow: "Slideshow", web: "Website", text: "Text" };
+const frameNames = { calendar: "Calendar", image: "Image", slideshow: "Slideshow", web: "Website", text: "Text" };
 let frames = [];
 let library = {};
 let filePending = false;
@@ -24,6 +24,7 @@ let draftRotation;
 let screen;
 let system = {};
 let savedLayouts = [];
+let calendarSources = new Set();
 let busy = false;
 let selected = null;
 let revision;
@@ -174,6 +175,7 @@ function renderInspector() {
   byId("image-settings").hidden = frame.kind !== "image";
   byId("web-settings").hidden = frame.kind !== "web";
   byId("slide-settings").hidden = frame.kind !== "slideshow";
+  byId("calendar-settings").hidden = frame.kind !== "calendar";
   byId("text-settings").hidden = frame.kind !== "text";
   if (frame.kind === "web") {
     byId("frame-url").value = frame.url;
@@ -187,6 +189,16 @@ function renderInspector() {
     byId("slide-seconds").value = frame.seconds;
     byId("slide-fit").value = frame.fit;
     renderSlides(frame);
+  } else if (frame.kind === "calendar") {
+    byId("calendar-url").value = "";
+    byId("calendar-days").value = frame.days;
+    byId("calendar-limit").value = frame.limit;
+    byId("calendar-minutes").value = frame.minutes;
+    byId("calendar-timezone").value = frame.timezone;
+    byId("calendar-source-status").textContent = calendarSources.has(frame.id)
+      ? "Subscription configured on this Pi."
+      : "Set a private subscription link on this Pi. Layout ZIPs omit subscription links.";
+    byId("clear-calendar-url").disabled = byId("calendar-url").disabled || !calendarSources.has(frame.id);
   } else {
     byId("frame-text").value = frame.text;
     byId("text-size").value = frame.size / 10;
@@ -305,7 +317,7 @@ function renderCanvas() {
     element.setAttribute("role", "button");
     if (frame.kind === "text") {
       element.appendChild(document.createElement("p")).className = "frame-text";
-    } else if (frame.kind !== "web") {
+    } else if (frame.kind === "image" || frame.kind === "slideshow") {
       const image = element.appendChild(document.createElement("img"));
       image.alt = "";
       image.draggable = false;
@@ -348,6 +360,9 @@ for (const button of addButtons) {
       y: 60 + (Math.floor(frames.length / 2) % 2) * 460 + offset, w: 420, h: 380 };
     if (kind === "web") Object.assign(frame, { url: "", refresh: 0 });
     else if (kind === "image") Object.assign(frame, { image: null, fit: "contain" });
+    else if (kind === "calendar") Object.assign(frame, {
+      days: 14, limit: 8, minutes: 15, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    });
     else if (kind === "text") Object.assign(frame, { text: "Your text", font: "sans", size: 55, color: "#ffffff" });
     else Object.assign(frame, { images: [], seconds: 8, fit: "contain" });
     frames.push(frame);
@@ -363,7 +378,8 @@ for (const button of addButtons) {
 for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"],
   ["slide-seconds", "seconds", true], ["slide-fit", "fit"], ["frame-text", "text"],
   ["web-refresh", "refresh", true], ["image-fit", "fit"], ["image-library", "image"],
-  ["text-font", "font"], ["text-color", "color"]]) {
+  ["text-font", "font"], ["text-color", "color"], ["calendar-days", "days", true],
+  ["calendar-limit", "limit", true], ["calendar-minutes", "minutes", true], ["calendar-timezone", "timezone"]]) {
   byId(id).addEventListener("input", (event) => {
     const frame = selectedFrame();
     frame[field] = numeric ? event.target.valueAsNumber : event.target.value;
@@ -546,6 +562,29 @@ async function layoutAction(message, action) {
     refreshButtons();
   }
 }
+
+function changeCalendarSubscription(url) {
+  const frame = selectedFrame();
+  layoutAction(url ? "Setting subscription…" : "Removing subscription…", async () => {
+    const saved = await update(`/api/calendar/${frame.id}`, { url });
+    if (saved.configured) calendarSources.add(frame.id);
+    else calendarSources.delete(frame.id);
+    renderInspector();
+    notice(saved.configured ? "Calendar subscription set." : "Calendar subscription removed.");
+  });
+}
+
+byId("set-calendar-url").addEventListener("click", () => {
+  const url = byId("calendar-url").value.trim();
+  if (url) changeCalendarSubscription(url);
+  else notice("Enter the private subscription link.", true);
+});
+
+byId("clear-calendar-url").addEventListener("click", () => {
+  if (window.confirm("Remove the subscription link and cached events for this calendar?")) {
+    changeCalendarSubscription(null);
+  }
+});
 
 publish.addEventListener("click", () => layoutAction("Publishing…", async () => {
   const saved = await update("/api/layout", { ...draft(), revision });
@@ -778,6 +817,7 @@ async function load() {
     byId("system-field").replaceChildren(...Object.entries(saved.system_fields)
       .map(([key, label]) => new Option(label, key)));
     showSavedLayouts(saved.saved_layouts);
+    calendarSources = new Set(saved.calendar_sources);
     screen = saved.screen;
     renderScreen();
     renderCanvas();
