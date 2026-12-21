@@ -65,6 +65,10 @@ class HostAdminTests(unittest.TestCase):
             result = self.client.put("/api/layout", headers=CSRF, json={"revision": 0, "frames": []})
             self.assertEqual(result.status_code, 200)
             self.assertGreaterEqual(self.client.get("/api/preview").json["layout_pushed"], before)
+            for rotation in (0, 90, 180, 270):
+                result = self.client.put("/api/rotation", headers=CSRF, json={"rotation": rotation})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(self.client.get("/api/preview").json["rotation"], rotation)
 
     def test_power_validates_auth_csrf_action_and_active_update(self):
         endpoint = "/api/host/power"

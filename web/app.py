@@ -493,14 +493,15 @@ def create_app():
     @signed_in
     def preview():
         with database(db_path) as db:
-            pushed = db.execute("SELECT pushed_at FROM display WHERE id = 1").fetchone()["pushed_at"]
+            layout = db.execute("SELECT pushed_at, rotation FROM display WHERE id = 1").fetchone()
         try:
             captured = SCREENSHOT.stat().st_mtime
             if not os.access(SCREENSHOT, os.R_OK):
                 captured = None
         except OSError:
             captured = None
-        return dict(hostname=socket.gethostname(), layout_pushed=pushed, captured_at=captured,
+        return dict(hostname=socket.gethostname(), layout_pushed=layout["pushed_at"],
+                    rotation=layout["rotation"], captured_at=captured,
                     stale=captured is not None and time.time() - captured > 90)
 
     @app.get("/api/preview/image")

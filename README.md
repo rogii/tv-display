@@ -21,7 +21,7 @@ The kiosk starts immediately and at boot. A fresh install opens the local displa
 
 ## Administration overview and host
 
-**Overview** shows the last HDMI screenshot captured by the Wayland kiosk (half resolution, every 30 seconds), its capture time, and the last recorded layout publication. Refreshing the preview fetches the latest cached capture; it does not restart playback. Screenshots are held in memory under the kiosk runtime directory and are accessible through the authenticated admin interface. The publication timestamp is recorded on the next successful layout or rotation change after upgrading.
+**Overview** shows the last HDMI screenshot captured by the Wayland kiosk (half resolution, every 30 seconds), its capture time, and the last recorded layout publication. The preview compensates for screen rotation to show the content upright. Refreshing the preview fetches the latest cached capture; it does not restart playback. Screenshots are held in memory under the kiosk runtime directory and are accessible through the authenticated admin interface. The publication timestamp is recorded on the next successful layout or rotation change after upgrading.
 
 **Host** contains uptime, memory and disk usage, three hours of CPU, memory, disk and CPU temperature history sampled once per minute, screen rotation, power controls, and software releases. History starts accumulating once the updated admin service starts, even without an open admin page. Missing samples appear as gaps. Restart and shutdown require confirmation; shutdown may require physical access to power the Pi back on.
 

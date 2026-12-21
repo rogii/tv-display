@@ -2,10 +2,11 @@ import { api } from "./common.js";
 
 const text = (id, value) => { document.getElementById(id).textContent = value; };
 const format = timestamp => timestamp ? new Date(timestamp * 1000).toLocaleString() : "Not recorded";
-const image = document.getElementById("display-screenshot");
+const preview = document.getElementById("display-screenshot");
+const image = new Image();
 const placeholder = document.getElementById("preview-placeholder");
 const refresh = document.getElementById("refresh-preview");
-let capture, busy = false;
+let capture, rotation, busy = false;
 
 async function showPreview() {
   if (busy) return;
@@ -18,11 +19,12 @@ async function showPreview() {
     text("last-checked", new Date().toLocaleString());
     text("captured-at", format(state.captured_at));
     if (state.captured_at && state.captured_at !== capture) {
-      image.src = "/api/preview/image?t=" + state.captured_at;
       capture = state.captured_at;
+      rotation = state.rotation;
+      image.src = "/api/preview/image?t=" + capture;
     }
     if (!state.captured_at) {
-      image.hidden = true;
+      preview.hidden = true;
       placeholder.hidden = false;
       capture = undefined;
     }
@@ -35,9 +37,21 @@ async function showPreview() {
     busy = false;
   }
 }
-image.addEventListener("load", () => { image.hidden = false; placeholder.hidden = true; });
+image.addEventListener("load", () => {
+  if (!capture) return;
+  const { naturalWidth, naturalHeight } = image;
+  const sideways = rotation % 180 !== 0;
+  preview.width = sideways ? naturalHeight : naturalWidth;
+  preview.height = sideways ? naturalWidth : naturalHeight;
+  const context = preview.getContext("2d");
+  context.translate(preview.width / 2, preview.height / 2);
+  context.rotate(-rotation * Math.PI / 180);
+  context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
+  preview.hidden = false;
+  placeholder.hidden = true;
+});
 image.addEventListener("error", () => {
-  image.hidden = true;
+  preview.hidden = true;
   placeholder.hidden = false;
   capture = undefined;
   text("preview-status", "Screenshot could not be loaded.");
