@@ -1,27 +1,27 @@
 {% extends "base.html" %}
-{% block title %}Overview{% endblock %}
+{% block title %}{{ t("Overview") }}{% endblock %}
 {% block scripts %}
 <script type="module" src="{{ url_for('static', filename='dashboard.js') }}"></script>
 {% endblock %}
 {% block content %}
 <main class="workspace dashboard">
   <div class="page-heading">
-    <div><h1>Overview</h1><p id="hostname">Connecting to the display…</p></div>
-    <a class="button primary" href="{{ url_for('content') }}">Edit content <span aria-hidden="true">→</span></a>
+    <div><h1>{{ t("Overview") }}</h1><p id="hostname">{{ t("Connecting to the display…") }}</p></div>
+    <a class="button primary" href="{{ url_for('content') }}">{{ t("Edit content") }} <span aria-hidden="true">→</span></a>
   </div>
   <section class="panel preview-panel">
     <div class="section-heading">
-      <h2>Current display</h2>
-      <button id="refresh-preview" type="button" class="quiet">Refresh preview</button>
+      <h2>{{ t("Current display") }}</h2>
+      <button id="refresh-preview" type="button" class="quiet">{{ t("Refresh preview") }}</button>
     </div>
     <div class="display-preview">
-      <canvas id="display-screenshot" role="img" aria-label="Latest HDMI screenshot from the TV" hidden></canvas>
-      <p id="preview-placeholder">Waiting for a screenshot from the TV…</p>
+      <canvas id="display-screenshot" role="img" aria-label="{{ t("Latest HDMI screenshot from the TV") }}" hidden></canvas>
+      <p id="preview-placeholder">{{ t("Waiting for a screenshot from the TV…") }}</p>
     </div>
     <dl class="preview-details">
-      <div><dt>Last screenshot</dt><dd id="captured-at">—</dd></div>
-      <div><dt>Last layout pushed</dt><dd id="layout-pushed">—</dd></div>
-      <div><dt>Last checked</dt><dd id="last-checked">—</dd></div>
+      <div><dt>{{ t("Last screenshot") }}</dt><dd id="captured-at">—</dd></div>
+      <div><dt>{{ t("Last layout pushed") }}</dt><dd id="layout-pushed">—</dd></div>
+      <div><dt>{{ t("Last checked") }}</dt><dd id="last-checked">—</dd></div>
     </dl>
     <p class="notice" role="status" id="preview-status"></p>
   </section>

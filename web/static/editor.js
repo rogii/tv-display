@@ -1,4 +1,5 @@
 import { api, request, update, paintBackground, paintText, placeFrame, trackDisplayHeight } from "./common.js";
+import { t } from "./localization.js";
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas");
@@ -13,7 +14,7 @@ const fileList = byId("file-list");
 const addButtons = [...document.querySelectorAll("[data-add]")];
 const geometry = [...document.querySelectorAll("[data-geometry]")];
 const frameElements = new Map();
-const frameNames = { calendar: "Calendar", image: "Image", slideshow: "Slideshow", web: "Website", text: "Text" };
+const frameNames = { calendar: t("Calendar"), image: t("Image"), slideshow: t("Slideshow"), web: t("Website"), text: t("Text") };
 let frames = [];
 let library = {};
 let filePending = false;
@@ -52,7 +53,7 @@ function refreshButtons() {
 function changed() {
   dirty = true;
   refreshButtons();
-  notice("Unpublished changes");
+  notice(t("Unpublished changes"));
 }
 
 function selectedFrame() {
@@ -99,7 +100,7 @@ function renderFrameOrder() {
   for (let index = frames.length - 1; index >= 0; index--) {
     const frame = frames[index];
     const row = frameOrder.appendChild(document.createElement("li"));
-    const name = frame.name || "Untitled frame";
+    const name = frame.name || t("Untitled frame");
     const button = row.appendChild(document.createElement("button"));
     button.type = "button";
     button.className = "frame-select";
@@ -110,7 +111,7 @@ function renderFrameOrder() {
     button.addEventListener("click", () => select(frame.id));
     for (const [offset, direction, symbol] of [[1, "forward", "↑"], [-1, "backward", "↓"]]) {
       const target = index + offset;
-      const arrow = iconButton(`Move frame ${name} ${direction}`, symbol, () => {
+      const arrow = iconButton(t(direction === "forward" ? "Move frame {name} forward" : "Move frame {name} backward", { name }), symbol, () => {
         moveFrame(frame, target);
         const movedRow = frameOrder.children[frames.length - 1 - target];
         const control = movedRow.querySelector(`[data-direction="${direction}"]:enabled`) ||
@@ -133,7 +134,7 @@ function renderSlides(frame) {
   slides.replaceChildren();
   for (const [index, id] of frame.images.entries()) {
     const row = slides.appendChild(document.createElement("li"));
-    const name = library.slideshows.get(id)?.name || "Image";
+    const name = library.slideshows.get(id)?.name || t("Image");
     row.appendChild(document.createElement("span")).textContent = name;
     const move = (offset) => {
       const other = index + offset;
@@ -141,9 +142,9 @@ function renderSlides(frame) {
       changed();
       refreshSelected();
     };
-    row.append(iconButton(`Move ${name} up`, "↑", () => move(-1), index === 0),
-      iconButton(`Move ${name} down`, "↓", () => move(1), index === frame.images.length - 1),
-      iconButton(`Remove ${name}`, "×", () => {
+    row.append(iconButton(t("Move {name} up", { name }), "↑", () => move(-1), index === 0),
+      iconButton(t("Move {name} down", { name }), "↓", () => move(1), index === frame.images.length - 1),
+      iconButton(t("Remove {name}", { name }), "×", () => {
         frame.images.splice(index, 1);
         changed();
         refreshSelected();
@@ -152,10 +153,10 @@ function renderSlides(frame) {
   if (!frame.images.length) {
     const empty = slides.appendChild(document.createElement("li"));
     empty.className = "hint";
-    empty.textContent = "Add images to play this slideshow.";
+    empty.textContent = t("Add images to play this slideshow.");
   }
   const selectImage = byId("library");
-  imageOptions(selectImage, "Choose an image…", "slideshows");
+  imageOptions(selectImage, t("Choose an image…"), "slideshows");
   selectImage.disabled = !library.slideshows.size || frame.images.length >= 100;
 }
 
@@ -185,7 +186,7 @@ function renderInspector() {
     byId("web-refresh").value = frame.refresh || 0;
   } else if (frame.kind === "image") {
     const picker = byId("image-library");
-    imageOptions(picker, "Choose an image…", "logos");
+    imageOptions(picker, t("Choose an image…"), "logos");
     picker.value = frame.image || "";
     byId("image-fit").value = frame.fit;
   } else if (frame.kind === "slideshow") {
@@ -199,8 +200,8 @@ function renderInspector() {
     byId("calendar-minutes").value = frame.minutes;
     byId("calendar-timezone").value = frame.timezone;
     byId("calendar-source-status").textContent = calendarSources.has(frame.id)
-      ? "Subscription configured on this Pi."
-      : "Set a private subscription link on this Pi. Layout ZIPs omit subscription links.";
+      ? t("Subscription configured on this Pi.")
+      : t("Set a private subscription link on this Pi. Layout ZIPs omit subscription links.");
     byId("clear-calendar-url").disabled = byId("calendar-url").disabled || !calendarSources.has(frame.id);
   } else {
     byId("frame-text").value = frame.text;
@@ -215,7 +216,7 @@ function renderInspector() {
 
 function renderBackground() {
   const picker = byId("background-image");
-  imageOptions(picker, "Color only", "backgrounds");
+  imageOptions(picker, t("Color only"), "backgrounds");
   picker.value = background.image || "";
   byId("background-color").value = background.color;
   updateBackgroundPreview();
@@ -228,7 +229,7 @@ function updateBackgroundPreview() {
 
 function updatePreview(element, frame) {
   placeFrame(element, frame);
-  element.querySelector(".frame-name").textContent = frame.name || "Untitled frame";
+  element.querySelector(".frame-name").textContent = frame.name || t("Untitled frame");
   if (frame.kind === "text") {
     paintText(element.querySelector(".frame-text"), frame, system);
     return;
@@ -376,7 +377,7 @@ for (const button of addButtons) {
     else if (kind === "calendar") Object.assign(frame, {
       days: 14, limit: 8, minutes: 15, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     });
-    else if (kind === "text") Object.assign(frame, { text: "Your text", font: "sans", size: 55, color: "#ffffff" });
+    else if (kind === "text") Object.assign(frame, { text: t("Your text"), font: "sans", size: 55, color: "#ffffff" });
     else Object.assign(frame, { images: [], seconds: 8, fit: "contain" });
     frames.push(frame);
     selected = frame.id;
@@ -438,7 +439,7 @@ byId("insert-field").addEventListener("click", () => {
   const input = byId("frame-text");
   const token = `{{${byId("system-field").value}}}`;
   if (input.value.length - (input.selectionEnd - input.selectionStart) + token.length > input.maxLength) {
-    notice("Enter up to 2,000 characters for each text frame.", true);
+    notice(t("Enter up to 2,000 characters for each text frame."), true);
     return;
   }
   input.setRangeText(token, input.selectionStart, input.selectionEnd, "end");
@@ -480,7 +481,7 @@ async function uploadImages(input, folder, addImage) {
   setUploading(true);
   const errors = [];
   for (const file of files) {
-    notice(`Uploading ${file.name}…`);
+    notice(t("Uploading {name}…", { name: file.name }));
     try {
       const form = new FormData();
       form.set("image", file);
@@ -495,7 +496,7 @@ async function uploadImages(input, folder, addImage) {
   setUploading(false);
   refreshSelected();
   renderBackground();
-  notice(errors.join(" ") || (dirty ? "Unpublished changes" : "Images are available in the library."), Boolean(errors.length));
+  notice(errors.join(" ") || (dirty ? t("Unpublished changes") : t("Images are available in the library.")), Boolean(errors.length));
 }
 
 function setUploading(active) {
@@ -539,7 +540,7 @@ byId("upload-font").addEventListener("change", async (event) => {
   input.value = "";
   if (!file || uploading) return;
   setUploading(true);
-  notice(`Uploading ${file.name}…`);
+  notice(t("Uploading {name}…", { name: file.name }));
   try {
     const form = new FormData();
     form.set("font", file);
@@ -550,7 +551,7 @@ byId("upload-font").addEventListener("change", async (event) => {
       changed();
     }
     refreshSelected();
-    if (!dirty) notice("Font added to the library.");
+    if (!dirty) notice(t("Font added to the library."));
   } catch (error) {
     notice(error.message, true);
   } finally {
@@ -580,28 +581,28 @@ async function layoutAction(message, action) {
 
 function changeCalendarSubscription(url) {
   const frame = selectedFrame();
-  layoutAction(url ? "Setting subscription…" : "Removing subscription…", async () => {
+  layoutAction(url ? t("Setting subscription…") : t("Removing subscription…"), async () => {
     const saved = await update(`/api/calendar/${frame.id}`, { url });
     if (saved.configured) calendarSources.add(frame.id);
     else calendarSources.delete(frame.id);
     renderInspector();
-    notice(saved.configured ? "Calendar subscription set." : "Calendar subscription removed.");
+    notice(saved.configured ? t("Calendar subscription set.") : t("Calendar subscription removed."));
   });
 }
 
 byId("set-calendar-url").addEventListener("click", () => {
   const url = byId("calendar-url").value.trim();
   if (url) changeCalendarSubscription(url);
-  else notice("Enter the private subscription link.", true);
+  else notice(t("Enter the private subscription link."), true);
 });
 
 byId("clear-calendar-url").addEventListener("click", () => {
-  if (window.confirm("Remove the subscription link and cached events for this calendar?")) {
+  if (window.confirm(t("Remove the subscription link and cached events for this calendar?"))) {
     changeCalendarSubscription(null);
   }
 });
 
-publish.addEventListener("click", () => layoutAction("Publishing…", async () => {
+publish.addEventListener("click", () => layoutAction(t("Publishing…"), async () => {
   const saved = await update("/api/layout", { ...draft(), revision });
   revision = saved.revision;
   setRotation(saved.rotation);
@@ -611,13 +612,13 @@ publish.addEventListener("click", () => layoutAction("Publishing…", async () =
   dirty = false;
   renderCanvas();
   renderBackground();
-  notice("Layout published.");
+  notice(t("Layout published."));
 }));
 
 function showSavedLayouts(names, selectedName = "") {
   savedLayouts = names;
   const picker = byId("saved-layout");
-  picker.replaceChildren(new Option("Choose a layout…", ""),
+  picker.replaceChildren(new Option(t("Choose a layout…"), ""),
     ...names.map((name) => new Option(name, name)));
   picker.value = selectedName;
 }
@@ -627,11 +628,11 @@ byId("saved-layout").addEventListener("change", refreshButtons);
 
 byId("save-layout").addEventListener("click", () => {
   const name = byId("layout-name").value.trim();
-  if (savedLayouts.includes(name) && !window.confirm(`Replace the saved layout “${name}”?`)) return;
-  layoutAction("Saving layout…", async () => {
+  if (savedLayouts.includes(name) && !window.confirm(t("Replace the saved layout “{name}”?", { name }))) return;
+  layoutAction(t("Saving layout…"), async () => {
     const saved = await update("/api/layout/saved", { ...draft(), name });
     showSavedLayouts(saved.saved_layouts, name);
-    notice(dirty ? "Layout saved. Changes are ready to publish." : "Layout saved.");
+    notice(dirty ? t("Layout saved. Changes are ready to publish.") : t("Layout saved."));
   });
 });
 
@@ -648,19 +649,19 @@ function loadDraft(layout) {
 
 byId("restore-layout").addEventListener("click", () => {
   const name = byId("saved-layout").value;
-  if (dirty && !window.confirm("Replace the unpublished layout in the editor?")) return;
-  layoutAction("Restoring layout…", async () => {
+  if (dirty && !window.confirm(t("Replace the unpublished layout in the editor?"))) return;
+  layoutAction(t("Restoring layout…"), async () => {
     loadDraft(await api(`/api/layout/saved?name=${encodeURIComponent(name)}`));
     byId("layout-name").value = name;
-    notice("Layout restored in the editor. Publish it to update the display.");
+    notice(t("Layout restored in the editor. Publish it to update the display."));
   });
 });
 
 byId("import-layout").addEventListener("change", (event) => {
   const file = event.target.files[0];
   event.target.value = "";
-  if (!file || (dirty && !window.confirm("Replace the unpublished layout in the editor?"))) return;
-  layoutAction("Importing layout…", async () => {
+  if (!file || (dirty && !window.confirm(t("Replace the unpublished layout in the editor?")))) return;
+  layoutAction(t("Importing layout…"), async () => {
     const data = new FormData();
     data.set("layout", file);
     const imported = await api("/api/layout/import", { method: "POST", body: data });
@@ -668,11 +669,11 @@ byId("import-layout").addEventListener("change", (event) => {
     loadDraft(imported);
     byId("layout-name").value = "";
     byId("saved-layout").value = "";
-    notice("Layout imported in the editor. Publish it to update the display.");
+    notice(t("Layout imported in the editor. Publish it to update the display."));
   });
 });
 
-byId("export-layout").addEventListener("click", () => layoutAction("Preparing layout ZIP…", async () => {
+byId("export-layout").addEventListener("click", () => layoutAction(t("Preparing layout ZIP…"), async () => {
   const response = await request("/api/layout/export", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft()),
   });
@@ -682,7 +683,7 @@ byId("export-layout").addEventListener("click", () => layoutAction("Preparing la
   link.download = "tv-display-layout.zip";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  notice("Layout ZIP downloaded.");
+  notice(t("Layout ZIP downloaded."));
 }));
 
 window.addEventListener("beforeunload", (event) => {
@@ -697,10 +698,10 @@ function setRotation(rotation) {
 function renderScreen() {
   let { width, height, detected, rotation } = screen;
   if (draftRotation !== undefined && (draftRotation - rotation) % 180) [width, height] = [height, width];
-  system.resolution = detected ? `${width} × ${height}` : "Unavailable";
+  system.resolution = detected ? `${width} × ${height}` : t("Unavailable");
   canvas.style.setProperty("--screen-ratio", width / height);
-  const orientation = width < height ? "Portrait" : "Landscape";
-  byId("orientation").textContent = detected ? `${width} × ${height}` : `${orientation} · TV disconnected`;
+  const orientation = width < height ? t("Portrait") : t("Landscape");
+  byId("orientation").textContent = detected ? `${width} × ${height}` : t("{orientation} · TV disconnected", { orientation });
 }
 
 async function pollScreen() {
@@ -750,18 +751,18 @@ function renderFileList() {
     const description = row.appendChild(document.createElement("div"));
     description.appendChild(document.createElement("strong")).textContent = asset.name;
     const reasons = [];
-    if (asset.published) reasons.push("Published layout");
+    if (asset.published) reasons.push(t("Published layout"));
     if (asset.layouts?.length) reasons.push(...asset.layouts);
-    if (!reasons.length && draftUsesFile(folder, asset.id)) reasons.push("Open layout");
+    if (!reasons.length && draftUsesFile(folder, asset.id)) reasons.push(t("Open layout"));
     if (reasons.length) {
-      description.appendChild(document.createElement("p")).textContent = `Locked · ${reasons.join(", ")}`;
+      description.appendChild(document.createElement("p")).textContent = t("Locked · {reasons}", { reasons: reasons.join(", ") });
     }
 
     const remove = row.appendChild(document.createElement("button"));
     remove.type = "button";
     remove.className = "danger";
-    remove.textContent = "Delete";
-    remove.setAttribute("aria-label", `Delete ${asset.name}`);
+    remove.textContent = t("Delete");
+    remove.setAttribute("aria-label", t("Delete {name}", { name: asset.name }));
     remove.disabled = filePending || reasons.length > 0;
     remove.addEventListener("click", () => deleteFile(folder, asset));
   }
@@ -774,7 +775,7 @@ async function refreshFileBrowser() {
 }
 
 async function deleteFile(folder, asset) {
-  if (filePending || !window.confirm(`Delete “${asset.name}” from this folder?`)) return;
+  if (filePending || !window.confirm(t("Delete “{name}” from this folder?", { name: asset.name }))) return;
   filePending = true;
   renderFileList();
   try {
@@ -782,7 +783,7 @@ async function deleteFile(folder, asset) {
     library[folder].delete(asset.id);
     renderBackground();
     renderInspector();
-    fileNotice("File deleted.");
+    fileNotice(t("File deleted."));
   } catch (error) {
     fileNotice(error.message, true);
     await refreshFileBrowser().catch(() => {});
@@ -798,7 +799,7 @@ byId("open-files").addEventListener("click", async () => {
   fileReady = false;
   renderFileList();
   fileBrowser.showModal();
-  fileNotice("Loading files…");
+  fileNotice(t("Loading files…"));
   try {
     await refreshFileBrowser();
     fileReady = true;
@@ -830,7 +831,7 @@ async function load() {
     loadLibraries(saved);
     system = saved.system;
     byId("system-field").replaceChildren(...Object.entries(saved.system_fields)
-      .map(([key, label]) => new Option(label, key)));
+      .map(([key, label]) => new Option(t(label), key)));
     showSavedLayouts(saved.saved_layouts);
     calendarSources = new Set(saved.calendar_sources);
     screen = saved.screen;

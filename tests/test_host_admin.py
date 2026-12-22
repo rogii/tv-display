@@ -70,6 +70,26 @@ class HostAdminTests(unittest.TestCase):
                 self.assertEqual(result.status_code, 200)
                 self.assertEqual(self.client.get("/api/preview").json["rotation"], rotation)
 
+    def test_language_updates_admin_and_player_without_republishing_layout(self):
+        endpoint = "/host/language"
+        with patch.dict("os.environ", STATE_DIRECTORY=str(self.root), TV_DISPLAY_ROLE="player"):
+            player = app.create_app().test_client()
+
+        before = player.get("/api/display").json
+        self.assertEqual(before["language"], "en")
+        self.assertEqual(self.client.post(endpoint, data={"language": "sv"}).status_code, 403)
+        self.assertEqual(self.client.post(endpoint, headers=CSRF, data={"language": "de"}).status_code, 400)
+        self.assertEqual(self.client.post(endpoint, headers=CSRF, data={"language": "sv"}).status_code, 303)
+        self.assertIn('lang="sv"', self.app.test_client().get("/login").get_data(as_text=True))
+        self.assertIn("Spara språk", self.client.get("/host").get_data(as_text=True))
+        after = player.get("/api/display").json
+        self.assertEqual(after["language"], "sv")
+        for field in ("revision", "frames", "rotation", "background"):
+            self.assertEqual(after[field], before[field])
+
+        self.assertEqual(self.client.post(endpoint, headers=CSRF, data={"language": "en"}).status_code, 303)
+        self.assertEqual(player.get("/api/display").json["language"], "en")
+
     def test_power_validates_auth_csrf_action_and_active_update(self):
         endpoint = "/api/host/power"
         with patch.dict("os.environ", TV_DISPLAY_POWER="0"), patch("app.subprocess.run") as command, \

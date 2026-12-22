@@ -27,6 +27,8 @@ The kiosk keeps the last successful screenshot during a capture failure and retr
 
 **Host** contains uptime, memory and disk usage, three hours of CPU, memory, disk and CPU temperature history sampled once per minute, screen rotation, power controls, and software releases. History starts accumulating once the updated admin service starts, even without an open admin page. Missing samples appear as gaps. Restart and shutdown require confirmation; shutdown may require physical access to power the Pi back on.
 
+Under **Host → Language**, choose English or Swedish and select **Save language**. The setting is stored on the Pi and controls the admin interface and TV playback. Swedish calendar dates use Swedish weekday and month names, day before month, and 24-hour times. Calendar event titles and frame names come from your content, and each calendar uses its configured time zone.
+
 Run the current installer on an existing Pi to install the screenshot capture utility, restricted preview group, updated system services and narrowly scoped logind power policy. Installing a signed application release alone does not install these system components. If a local kiosk unit override bypasses `system/kiosk-browser`, reconcile it with the installer-managed launcher to enable capture. The Overview reports unavailable or stale captures rather than substituting a simulated layout.
 
 ## Software updates

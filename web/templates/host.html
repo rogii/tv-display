@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Host{% endblock %}
+{% block title %}{{ t("Host") }}{% endblock %}
 {% block scripts %}
 <script type="module" src="{{ url_for('static', filename='host.js') }}"></script>
 <script type="module" src="{{ url_for('static', filename='software-updates.js') }}"></script>
@@ -7,31 +7,44 @@
 {% block content %}
 <main class="workspace dashboard">
   <div class="page-heading">
-    <div><h1>Host</h1><p id="hostname">Connecting to the display…</p></div>
-  </div>
-  <div class="metrics">
-    <section class="panel metric"><h2>Uptime</h2><p class="reading" id="uptime">—</p></section>
-    <section class="panel metric"><h2>Memory</h2><p class="reading" id="memory-used">—</p><progress id="memory-progress" aria-label="Memory used" max="100"></progress><p id="memory-total"></p></section>
-    <section class="panel metric"><h2>Disk</h2><p class="reading" id="disk-used">—</p><progress id="disk-progress" aria-label="Disk space used" max="100"></progress><p id="disk-free"></p></section>
+    <div><h1>{{ t("Host") }}</h1><p id="hostname">{{ t("Connecting to the display…") }}</p></div>
   </div>
   <section class="panel rotation-panel">
-    <div class="section-heading"><h2>Host metrics</h2><p>Last 3 hours · 1 minute samples</p></div>
+    <h2>{{ t("Language") }}</h2>
+    <p class="hint">{{ t("Applies to the admin interface and the TV display.") }}</p>
+    <form class="software-update-actions" action="{{ url_for('set_language') }}" method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <select id="display-language" name="language" aria-label="{{ t('Language') }}">
+        {% for code, name in languages.items() %}
+        <option value="{{ code }}" lang="{{ code }}"{% if code == language %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">{{ t("Save language") }}</button>
+    </form>
+  </section>
+  <div class="metrics">
+    <section class="panel metric"><h2>{{ t("Uptime") }}</h2><p class="reading" id="uptime">—</p></section>
+    <section class="panel metric"><h2>{{ t("Memory") }}</h2><p class="reading" id="memory-used">—</p><progress id="memory-progress" aria-label="{{ t("Memory used") }}" max="100"></progress><p id="memory-total"></p></section>
+    <section class="panel metric"><h2>{{ t("Disk") }}</h2><p class="reading" id="disk-used">—</p><progress id="disk-progress" aria-label="{{ t("Disk space used") }}" max="100"></progress><p id="disk-free"></p></section>
+  </div>
+  <section class="panel rotation-panel">
+    <div class="section-heading"><h2>{{ t("Host metrics") }}</h2><p>{{ t("Last 3 hours · 1 minute samples") }}</p></div>
     <div class="history-grid" id="metric-history">
       {% for key, label in [('cpu', 'CPU usage'), ('memory', 'Memory usage'), ('disk', 'Disk usage'), ('temperature', 'CPU temperature')] %}
-      <div class="history-card"><h3>{{ label }} <span id="{{ key }}-latest">—</span></h3>
+      <div class="history-card"><h3>{{ t(label) }} <span id="{{ key }}-latest">—</span></h3>
         <div class="history-plot">
           <div class="chart-scale" aria-hidden="true"><span id="{{ key }}-scale">100{{ '°C' if key == 'temperature' else '%' }}</span><span>0</span></div>
-          <div class="history-chart" id="{{ key }}-chart" role="img" aria-label="{{ label }} history"></div>
+          <div class="history-chart" id="{{ key }}-chart" role="img" aria-label="{{ t(label) }}"></div>
         </div>
-        <div class="chart-times"><span>3h ago</span><span>2h ago</span><span>1h ago</span><span>Now</span></div>
+        <div class="chart-times"><span>{{ t("3h ago") }}</span><span>{{ t("2h ago") }}</span><span>{{ t("1h ago") }}</span><span>{{ t("Now") }}</span></div>
       </div>
       {% endfor %}
     </div>
     <p id="history-status" class="notice" role="status"></p>
   </section>
   <section class="panel rotation-panel">
-    <h2>Screen rotation</h2>
-    <div id="rotations" class="rotation-options" aria-label="Screen rotation">
+    <h2>{{ t("Screen rotation") }}</h2>
+    <div id="rotations" class="rotation-options" aria-label="{{ t("Screen rotation") }}">
       {% for angle in (0, 90, 180, 270) %}
       <button type="button" value="{{ angle }}" aria-pressed="false" disabled><span class="rotation-icon" style="--angle: {{ angle }}deg" aria-hidden="true">↑</span>{{ angle }}°</button>
       {% endfor %}
@@ -39,49 +52,49 @@
     <p class="notice" role="status" id="notice"></p>
   </section>
   <section class="panel rotation-panel">
-    <h2>Power controls</h2>
+    <h2>{{ t("Power controls") }}</h2>
     <div class="rotation-options">
-      <button type="button" data-power="reboot"{% if not power_available %} disabled{% endif %}>Restart host</button>
-      <button type="button" data-power="poweroff" class="danger"{% if not power_available %} disabled{% endif %}>Shut down host</button>
+      <button type="button" data-power="reboot"{% if not power_available %} disabled{% endif %}>{{ t("Restart host") }}</button>
+      <button type="button" data-power="poweroff" class="danger"{% if not power_available %} disabled{% endif %}>{{ t("Shut down host") }}</button>
     </div>
-    <p id="power-status" class="notice" role="status">{% if not power_available %}Power controls require the updated host installation.{% endif %}</p>
+    <p id="power-status" class="notice" role="status">{% if not power_available %}{{ t("Power controls require the updated host installation.") }}{% endif %}</p>
   </section>
   <dialog id="power-dialog" class="panel file-browser">
     <h2 id="power-title"></h2>
     <p id="power-description"></p>
     <form method="dialog" class="software-update-actions">
-      <button value="cancel" autofocus>Cancel</button><button value="confirm" class="danger" id="power-confirm">Confirm</button>
+      <button value="cancel" autofocus>{{ t("Cancel") }}</button><button value="confirm" class="danger" id="power-confirm">{{ t("Confirm") }}</button>
     </form>
   </dialog>
   <section class="panel rotation-panel" id="software">
-    <h2>Software updates</h2>
+    <h2>{{ t("Software updates") }}</h2>
     <dl class="software-versions">
-      <div><dt>Installed version</dt><dd id="installed-release">—</dd></div>
-      <div><dt>Installed channel</dt><dd id="release-channel">—</dd></div>
+      <div><dt>{{ t("Installed version") }}</dt><dd id="installed-release">—</dd></div>
+      <div><dt>{{ t("Installed channel") }}</dt><dd id="release-channel">—</dd></div>
     </dl>
     <label class="software-toggle">
       <input type="checkbox" role="switch" id="include-dev-releases" aria-describedby="dev-release-help" disabled>
-      <span>Show dev releases</span>
+      <span>{{ t("Show dev releases") }}</span>
     </label>
     <p id="dev-release-help" class="software-hint"></p>
-    <p class="notice" role="status" id="update-status">Checking update status…</p>
+    <p class="notice" role="status" id="update-status">{{ t("Checking update status…") }}</p>
     <form id="software-update-form" hidden>
-      <label for="available-releases">Release</label>
+      <label for="available-releases">{{ t("Release") }}</label>
       <div class="software-update-actions">
         <select id="available-releases" size="5" required></select>
-        <button class="primary" type="submit">Install selected release</button>
-        <a id="release-notes" target="_blank" rel="noopener noreferrer">Release notes</a>
+        <button class="primary" type="submit">{{ t("Install selected release") }}</button>
+        <a id="release-notes" target="_blank" rel="noopener noreferrer">{{ t("Release notes") }}</a>
       </div>
     </form>
-    <button id="view-update" type="button" class="quiet" hidden>View installation status</button>
+    <button id="view-update" type="button" class="quiet" hidden>{{ t("View installation status") }}</button>
     <p class="notice error" role="status" id="update-error"></p>
   </section>
   <dialog id="update-dialog" class="panel file-browser">
-    <div class="file-browser-heading"><h2>Software installation</h2><button id="close-update" type="button" class="quiet">Close</button></div>
+    <div class="file-browser-heading"><h2>{{ t("Software installation") }}</h2><button id="close-update" type="button" class="quiet">{{ t("Close") }}</button></div>
     <p id="update-target"></p>
-    <progress id="update-progress" max="4" aria-label="Installation stage"></progress>
+    <progress id="update-progress" max="4" aria-label="{{ t("Installation stage") }}"></progress>
     <ol class="update-steps">
-      <li>Queued</li><li>Download and verify signature</li><li>Install and check services</li><li>Complete</li>
+      <li>{{ t("Queued") }}</li><li>{{ t("Download and verify signature") }}</li><li>{{ t("Install and check services") }}</li><li>{{ t("Complete") }}</li>
     </ol>
     <p id="update-detail" class="notice" role="status"></p>
   </dialog>
