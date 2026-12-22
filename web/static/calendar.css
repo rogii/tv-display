@@ -1,0 +1,19 @@
+.frame--calendar {
+  padding: .8em; color: #eef7f4; background: #10191d;
+  font: 500 clamp(var(--calendar-min-size, 12px), calc(var(--display-height, 400px) * .022), 36px)/1.3 system-ui, sans-serif;
+}
+.frame--calendar h2 { margin: 0 0 .45em; font-size: 1.2em; }
+.calendar-agenda ol { display: grid; gap: var(--calendar-row-gap); margin: 0; padding: 0; list-style: none; }
+.calendar-agenda li {
+  display: grid; grid-template-columns: minmax(0, var(--calendar-date-column)) minmax(0, var(--calendar-title-column));
+  column-gap: var(--calendar-column-gap); align-items: baseline;
+}
+.calendar-agenda time, .calendar-agenda li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.calendar-agenda time {
+  color: var(--calendar-date-color); font-family: var(--calendar-date-font); font-size: var(--calendar-date-size);
+}
+.calendar-agenda li span {
+  color: var(--calendar-title-color); font-family: var(--calendar-title-font); font-size: var(--calendar-title-size);
+}
+.calendar-wrap-titles .calendar-agenda li span { white-space: normal; overflow-wrap: anywhere; }
+.calendar-status { color: #a7bdb9; font-size: .75em; margin: .55em 0 0; }

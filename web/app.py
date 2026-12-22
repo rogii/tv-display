@@ -31,8 +31,8 @@ from calendar_feed import CalendarRefresh, calendar_options, calendar_view, subs
 from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
 from localization import CATALOG, LANGUAGES, translate
 from layout_assets import (
-    FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
-    image_type, media_references, playback_image, sanitize_font, store_font, store_image, uploaded_image,
+    CALENDAR_FONT_FIELDS, FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
+    frame_font_fields, image_type, media_references, playback_image, sanitize_font, store_font, store_image, uploaded_image,
 )
 
 ROTATIONS = (0, 90, 180, 270)
@@ -172,6 +172,37 @@ def validate_background(value, library):
     return dict(color=color.lower(), image=image)
 
 
+def calendar_appearance(frame, fonts):
+    appearance = {}
+    for field in CALENDAR_FONT_FIELDS:
+        if field in frame:
+            font = frame[field]
+            if font is not None and (not isinstance(font, str) or font not in fonts):
+                raise ValueError("Choose a font from the font list.")
+            appearance[field] = font
+    for field in ("date_color", "title_color"):
+        if field in frame:
+            color = frame[field]
+            if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("Choose a valid text color.")
+            appearance[field] = color.lower()
+    for field, minimum, maximum in (
+        ("date_size", 25, 300), ("title_size", 25, 300), ("date_width", 10, 90),
+        ("column_gap", 0, 300), ("row_gap", 0, 300),
+    ):
+        if field in frame:
+            value = frame[field]
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ValueError("Choose calendar sizes and spacing within the editor limits.")
+            appearance[field] = value
+    for field in ("show_heading", "wrap_titles"):
+        if field in frame:
+            if type(frame[field]) is not bool:
+                raise ValueError("Choose valid calendar display options.")
+            appearance[field] = frame[field]
+    return appearance
+
+
 def validate_frames(value, library, fonts):
     if not isinstance(value, list) or len(value) > 24:
         raise ValueError("A layout can have up to 24 frames.")
@@ -240,6 +271,7 @@ def validate_frames(value, library, fonts):
             clean.update(url=url, refresh=refresh)
         elif kind == "calendar":
             clean.update(calendar_options(frame))
+            clean.update(calendar_appearance(frame, fonts))
         elif kind == "text":
             text = frame.get("text")
             font = frame.get("font")
@@ -441,7 +473,7 @@ def create_app():
             if font_id not in BUILTIN_FONTS:
                 with database(db_path) as db:
                     frames = display_settings(db)["frames"]
-                if not any(frame.get("font") == font_id for frame in frames):
+                if not any(frame.get(field) == font_id for frame in frames for field in frame_font_fields(frame)):
                     abort(404)
             return font_response(font_id)
 

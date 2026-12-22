@@ -113,7 +113,13 @@ def calendar_options(frame):
         ZoneInfo(zone)
     except (ZoneInfoNotFoundError, ValueError) as error:
         raise ValueError("Enter a calendar time zone such as Europe/Stockholm.") from error
-    return dict(days=days, limit=limit, minutes=minutes, timezone=zone)
+    options = dict(days=days, limit=limit, minutes=minutes, timezone=zone)
+    if "hide_keyword" in frame:
+        keyword = frame["hide_keyword"]
+        if not isinstance(keyword, str) or len(keyword) > 160:
+            raise ValueError("Enter a hidden title keyword of up to 160 characters.")
+        options["hide_keyword"] = keyword.strip()
+    return options
 
 
 def local_datetime(value, zone):
@@ -193,8 +199,11 @@ def calendar_view(frame, source, now):
     end = today + timedelta(days=frame["days"])
     end_timestamp = local_datetime(end, zone).timestamp()
     now_timestamp = now.timestamp()
+    keyword = frame.get("hide_keyword", "").casefold()
     events = []
     for event in json.loads(source["events"]):
+        if keyword and not event.get("untitled") and keyword in event["title"].casefold():
+            continue
         if event["all_day"]:
             upcoming = event["end"] > today.isoformat() and event["start"] < end.isoformat()
         else:

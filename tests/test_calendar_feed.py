@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from app import create_app, database
 from calendar_feed import parse_feed, subscription_url
+from layout_assets import store_font
 
 HEADERS = {"X-CSRF-Token": "test-token"}
 PRIVATE_LINK = "https://calendar.example/subscriptions/private-test-token.ics"
@@ -104,8 +105,15 @@ class CalendarTests(unittest.TestCase):
             restarted = create_app().test_client()
         self.assertEqual(restarted.get("/api/display").json["agenda"][frame["id"]]["events"], events)
 
-        frame["limit"] = 10
+        frame["hide_keyword"] = "   ST eve  "
         self.assertEqual(admin.put("/api/layout", headers=HEADERS, json=dict(layout, revision=1)).status_code, 200)
+        filtered = restarted.get("/api/display").json
+        self.assertEqual(filtered["frames"][0]["hide_keyword"], "ST eve")
+        self.assertEqual([item["title"] for item in filtered["agenda"][frame["id"]]["events"]], ["Second event"])
+
+        frame["hide_keyword"] = ""
+        frame["limit"] = 10
+        self.assertEqual(admin.put("/api/layout", headers=HEADERS, json=dict(layout, revision=2)).status_code, 200)
         agenda = restarted.get("/api/display").json["agenda"][frame["id"]]
         self.assertEqual([item["title"] for item in agenda["events"]], ["First event", "Second event"])
 
@@ -119,6 +127,39 @@ class CalendarTests(unittest.TestCase):
                               data={"layout": (io.BytesIO(archive.data), "layout.zip")})
         self.assertEqual(imported.status_code, 200)
         self.assertNotEqual(imported.json["frames"][0]["id"], frame["id"])
+
+    def test_calendar_appearance_and_uploaded_font_round_trip(self):
+        admin, player = self.make_display()
+        font_data = b"OTTOcalendar-test-font"
+        with database(self.directory / "display.sqlite3") as db:
+            font, _ = store_font(db, "Calendar face", font_data)
+        options = dict(date_font=font["id"], date_size=90, date_color="#FAEA20", title_font="serif",
+                       title_size=140, title_color="#60fea0", date_width=30, column_gap=60,
+                       row_gap=25, show_heading=False, wrap_titles=True, hide_keyword="Private")
+        frame = dict(id=str(uuid4()), name="Agenda", kind="calendar", x=0, y=0, w=400, h=400,
+                     days=14, limit=8, minutes=15, timezone="UTC", **options)
+        layout = dict(rotation=0, background=dict(color="#080e12", image=None), frames=[frame])
+        self.assertEqual(player.get(f'/fonts/{font["id"]}').status_code, 404)
+        self.assertEqual(admin.put("/api/layout", headers=HEADERS, json=dict(layout, revision=0)).status_code, 200)
+        self.assertEqual(player.get(f'/fonts/{font["id"]}').data, font_data)
+        archive = admin.post("/api/layout/export", headers=HEADERS, json=layout)
+        self.addCleanup(archive.close)
+        self.assertEqual(archive.status_code, 200)
+        with ZipFile(io.BytesIO(archive.data)) as package:
+            self.assertEqual(package.read(f'fonts/{font["id"]}'), font_data)
+        imported = admin.post("/api/layout/import", headers=HEADERS,
+                              data={"layout": (io.BytesIO(archive.data), "layout.zip")})
+        self.assertEqual(imported.status_code, 200)
+        options["date_color"] = "#faea20"
+        for result in (player.get("/api/display"), imported):
+            saved = result.json["frames"][0]
+            self.assertEqual({key: saved[key] for key in options}, options)
+
+        for field, invalid in {"date_font": [], "title_color": "red", "column_gap": -1,
+                               "show_heading": 0, "hide_keyword": "x" * 161}.items():
+            invalid_layout = dict(layout, revision=1, frames=[dict(frame, **{field: invalid})])
+            with self.subTest(field=field):
+                self.assertEqual(admin.put("/api/layout", headers=HEADERS, json=invalid_layout).status_code, 400)
 
     def test_webcal_scheme_is_normalized_to_https(self):
         self.assertEqual(subscription_url("webcal://calendar.example/private.ics"),
