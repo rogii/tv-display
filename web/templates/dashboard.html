@@ -2,7 +2,6 @@
 {% block title %}Overview{% endblock %}
 {% block scripts %}
 <script type="module" src="{{ url_for('static', filename='dashboard.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='software-updates.js') }}"></script>
 {% endblock %}
 {% block content %}
 <main class="workspace dashboard">
@@ -10,41 +9,21 @@
     <div><h1>Overview</h1><p id="hostname">Connecting to the display…</p></div>
     <a class="button primary" href="{{ url_for('content') }}">Edit content <span aria-hidden="true">→</span></a>
   </div>
-  <div class="metrics">
-    <section class="panel metric"><h2>Uptime</h2><p class="reading" id="uptime">—</p></section>
-    <section class="panel metric"><h2>Memory</h2><p class="reading" id="memory-used">—</p><progress id="memory-progress" aria-label="Memory used" max="100"></progress><p id="memory-total"></p></section>
-    <section class="panel metric"><h2>Disk</h2><p class="reading" id="disk-used">—</p><progress id="disk-progress" aria-label="Disk space used" max="100"></progress><p id="disk-free"></p></section>
-  </div>
-  <section class="panel rotation-panel">
-    <h2>Screen rotation</h2>
-    <div id="rotations" class="rotation-options" aria-label="Screen rotation">
-      {% for angle in (0, 90, 180, 270) %}
-      <button type="button" value="{{ angle }}" aria-pressed="false" disabled><span class="rotation-icon" style="--angle: {{ angle }}deg" aria-hidden="true">↑</span>{{ angle }}°</button>
-      {% endfor %}
+  <section class="panel preview-panel">
+    <div class="section-heading">
+      <h2>Current display</h2>
+      <button id="refresh-preview" type="button" class="quiet">Refresh preview</button>
     </div>
-    <p class="notice" role="status" id="notice"></p>
-  </section>
-  <section class="panel rotation-panel">
-    <h2>Software updates</h2>
-    <dl class="software-versions">
-      <div><dt>Installed version</dt><dd id="installed-release">—</dd></div>
-      <div><dt>Installed channel</dt><dd id="release-channel">—</dd></div>
+    <div class="display-preview">
+      <canvas id="display-screenshot" role="img" aria-label="Latest HDMI screenshot from the TV" hidden></canvas>
+      <p id="preview-placeholder">Waiting for a screenshot from the TV…</p>
+    </div>
+    <dl class="preview-details">
+      <div><dt>Last screenshot</dt><dd id="captured-at">—</dd></div>
+      <div><dt>Last layout pushed</dt><dd id="layout-pushed">—</dd></div>
+      <div><dt>Last checked</dt><dd id="last-checked">—</dd></div>
     </dl>
-    <label class="software-toggle">
-      <input type="checkbox" role="switch" id="include-dev-releases" aria-describedby="dev-release-help" disabled>
-      <span>Show dev releases</span>
-    </label>
-    <p id="dev-release-help" class="software-hint"></p>
-    <p class="notice" role="status" id="update-status">Checking update status…</p>
-    <form id="software-update-form" hidden>
-      <label for="available-releases">Release</label>
-      <div class="software-update-actions">
-        <select id="available-releases" required></select>
-        <button class="primary" type="submit">Queue update</button>
-        <a id="release-notes" target="_blank" rel="noopener noreferrer">Release notes</a>
-      </div>
-    </form>
-    <p class="notice error" role="status" id="update-error"></p>
+    <p class="notice" role="status" id="preview-status"></p>
   </section>
 </main>
 {% endblock %}

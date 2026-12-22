@@ -19,6 +19,16 @@ Turn a Raspberry Pi Zero 2 W into an HDMI web kiosk with private remote administ
 
 The kiosk starts immediately and at boot. A fresh install opens the local display at `http://127.0.0.1:8080/`. To point it directly at a different site, pass `--url 'https://example.com/'`. Reinstalling retains an existing kiosk URL unless you pass `--url`.
 
+## Administration overview and host
+
+**Overview** shows the last HDMI screenshot captured by the Wayland kiosk (half resolution, every 30 seconds), its capture time, and the last recorded layout publication. The preview compensates for screen rotation to show the content upright. Refreshing the preview fetches the latest cached capture; it does not restart playback. Screenshots are held in memory under the kiosk runtime directory and are accessible through the authenticated admin interface. The publication timestamp is recorded on the next successful layout or rotation change after upgrading.
+
+The kiosk keeps the last successful screenshot during a capture failure and retries automatically. New still raster uploads are limited to 1920 × 1080 pixels in landscape or 1080 × 1920 in portrait. On hosts with up to 512 MiB of RAM, playback uses smaller versions of oversized still images and displays the first frame of animations whose decoded frames would exceed 32 MiB. The editor and layout exports use the stored library versions.
+
+**Host** contains uptime, memory and disk usage, three hours of CPU, memory, disk and CPU temperature history sampled once per minute, screen rotation, power controls, and software releases. History starts accumulating once the updated admin service starts, even without an open admin page. Missing samples appear as gaps. Restart and shutdown require confirmation; shutdown may require physical access to power the Pi back on.
+
+Run the current installer on an existing Pi to install the screenshot capture utility, restricted preview group, updated system services and narrowly scoped logind power policy. Installing a signed application release alone does not install these system components. If a local kiosk unit override bypasses `system/kiosk-browser`, reconcile it with the installer-managed launcher to enable capture. The Overview reports unavailable or stale captures rather than substituting a simulated layout.
+
 ## Software updates
 
 Obtain the trusted release public key for your channel from the release operator. Enable updates on a new or existing Pi from a current checkout.
@@ -35,9 +45,9 @@ sudo bash install.sh --channel dev --release-key /path/to/dev-release-public.pem
 
 The public key for this repository's dev signing environment is available in [device-updates/keys/dev-release-public.pem](device-updates/keys/dev-release-public.pem).
 
-On **Overview → Software updates**, check the installed version, select a release and choose **Queue update**. The Pi checks GitHub for releases every five minutes and picks up queued updates within roughly 20 seconds when idle. **Release notes** links to the selected GitHub release. Update status may be briefly unavailable during the service restart.
+On **Host → Software updates**, check the installed version, select a release and choose **Install selected release**. The Pi checks GitHub for releases every five minutes and picks up queued updates within roughly 20 seconds when idle. **Release notes** links to the selected GitHub release. The installation dialog follows the updater’s queued, downloading, installing, and completed or failed states; it may temporarily lose its connection during a service restart. The header displays the installed version, an update arrow when an eligible release is available, and the admin connection status.
 
-Enable **Show dev releases** on Overview to include dev builds in the release list when a dev key is installed. It starts enabled on a display first enrolled in dev. The admin header shows a **Dev build** tag while a dev version is running. To switch back, turn off the toggle and queue a production release. The last successfully installed production release is eligible again when it is still the display's highest production sequence.
+Enable **Show dev releases** on Host to include dev builds in the release list when a dev key is installed. It starts enabled on a display first enrolled in dev. The admin header shows a **Dev build** tag while a dev version is running. To switch back, turn off the toggle and queue a production release. The last successfully installed production release is eligible again when it is still the display's highest production sequence.
 
 The Pi verifies the archive signature against its installed public key and matches the signed version and channel to the selected release. It then switches application directories and checks the player, admin when configured, and kiosk services. After a failed health check or interrupted activation, it restores the previous application. A rolled-back activation consumes its release sequence. Publish a fix with a higher sequence to try again.
 
@@ -55,7 +65,7 @@ openssl dgst -sha256 -verify release-public.pem -signature tv-1.zip.sig tv-1.zip
   sudo bash "$setup_dir/install.sh" --release-key release-public.pem
 ```
 
-For a dev archive, include `--channel dev` in the installer command. Then use the extracted installer with `--admin-password` and `--tailscale` as in the source installation. On an enrolled Pi, select the desired signed release in Overview.
+For a dev archive, include `--channel dev` in the installer command. Then use the extracted installer with `--admin-password` and `--tailscale` as in the source installation. On an enrolled Pi, select the desired signed release in Host.
 
 ### Build and publish releases
 
@@ -85,7 +95,7 @@ The admin app listens on `127.0.0.1:8081`. For local administration from another
 ssh -N -L 8081:127.0.0.1:8081 your-user@your-pi.local
 ```
 
-Sign in using the account set by `--admin-password`. Overview shows the Pi's uptime, memory and disk usage. Choose 0°, 90°, 180° or 270° to rotate the local playback page.
+Sign in using the account set by `--admin-password`. Overview shows the current HDMI screenshot. On Host, choose 0°, 90°, 180° or 270° to rotate the local playback page.
 
 On **Content**, add an image, slideshow, website, calendar or text frame. Drag frames to position them and use the corner handle to resize them. Use the round handle to rotate a frame. The inspector also has numeric controls. Drag a frame past an edge or use a negative position to show only part of its content. The editor dims the area beyond the TV, where the player clips the frame. The frame list shows the order from front to back. Select a name to edit that frame, or use its arrows to move it one layer at a time. **Bring to front** and **Send to back** move the selected frame directly to either end.
 

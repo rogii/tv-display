@@ -50,6 +50,7 @@ def get_status(mailbox, installed):
         "installed_channel": installed.get("channel"),
         "phase": phase,
         "target": target,
+        "request_id": queued.get("id") or state.get("request"),
         "checked_at": state.get("checked_at"),
         "check_failed": state.get("check_failed", False),
         "releases": releases,

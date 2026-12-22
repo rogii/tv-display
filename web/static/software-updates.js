@@ -22,20 +22,58 @@ const phaseLabels = {
   unavailable: "Release unavailable",
 };
 let busy = false;
+let observedRequest;
+let latestState;
+const dialog = document.getElementById("update-dialog");
+const viewUpdate = document.getElementById("view-update");
+viewUpdate.addEventListener("click", () => {
+  if (!dialog.open) dialog.showModal();
+  showInstallation(latestState);
+});
+const target = document.getElementById("update-target");
+const progress = document.getElementById("update-progress");
+const detail = document.getElementById("update-detail");
+const steps = [...dialog.querySelectorAll(".update-steps li")];
+document.getElementById("close-update").addEventListener("click", () => dialog.close());
+
+function showInstallation(state) {
+  const active = activePhases.includes(state.phase);
+  if (active && observedRequest !== state.request_id) {
+    observedRequest = state.request_id;
+    if (!dialog.open) dialog.showModal();
+  }
+  if (!dialog.open) return;
+  const stage = { queued: 1, downloading: 2, installing: 3, installed: 4 }[state.phase];
+  target.textContent = state.target ? "Target version: " + state.target : "Selected release";
+  if (stage == null) progress.removeAttribute("value");
+  else progress.value = stage;
+  progress.hidden = !active && state.phase !== "installed";
+  for (const [index, step] of steps.entries()) {
+    step.classList.toggle("step-complete", stage != null && (index + 1 < stage || state.phase === "installed"));
+    step.classList.toggle("step-current", index + 1 === stage && active);
+  }
+  detail.textContent = phaseLabels[state.phase] || "Waiting for updater…";
+  if (active) detail.textContent += ". The admin connection may briefly restart.";
+}
 
 function releaseNotes() {
-  notes.href = "https://github.com/rogii/tv-display/releases/tag/" + encodeURIComponent(releases.value);
+  notes.hidden = !releases.value;
+  if (releases.value) notes.href = "https://github.com/rogii/tv-display/releases/tag/" + encodeURIComponent(releases.value);
+  else notes.removeAttribute("href");
 }
 
 function showUpdates(state) {
   const active = activePhases.includes(state.phase);
+  latestState = state;
+  viewUpdate.hidden = !phaseLabels[state.phase];
+  showInstallation(state);
   installed.textContent = state.installed || "Source installation";
   channel.textContent = { production: "Production", dev: "Development" }[state.installed_channel] || "—";
   devBuild.hidden = state.installed_channel !== "dev";
   devToggle.checked = state.dev_enabled;
   devToggle.disabled = !state.dev_configured || active;
   devHelp.textContent = state.dev_configured
-    ? "Choose and queue a release to change the installed version."
+    ? "Choose a release to change the installed version."
     : "Install a trusted dev release key on the Pi to use this option.";
   let message = "Set a trusted release key on the Pi to enable updates.";
   if (state.production_configured || state.dev_configured) {
@@ -64,6 +102,7 @@ function showUpdates(state) {
     releases.replaceChildren(...state.releases.map(({ semver, channel, tag }) =>
       new Option(channel === "dev" ? `${semver} (Dev)` : semver, tag)));
     if (state.releases.some(release => release.tag === selected)) releases.value = selected;
+    else if (releases.options.length) releases.selectedIndex = 0;
     releaseNotes();
   }
 }
@@ -71,12 +110,16 @@ function showUpdates(state) {
 async function refreshUpdates() {
   if (busy) return;
   busy = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    showUpdates(await api("/api/software-updates"));
+    showUpdates(await api("/api/software-updates", { signal: controller.signal }));
   } catch {
     const message = "Update status is temporarily unavailable.";
+    if (dialog.open) detail.textContent = "Connection lost. Waiting for the updater and admin service to return…";
     if (status.textContent !== message) status.textContent = message;
   } finally {
+    clearTimeout(timer);
     busy = false;
   }
 }
@@ -108,7 +151,9 @@ form.addEventListener("submit", async event => {
   submit.disabled = true;
   error.textContent = "";
   try {
-    showUpdates(await update("/api/software-updates", { tag: releases.value }));
+    const state = await update("/api/software-updates", { tag: releases.value });
+    if (!dialog.open) dialog.showModal();
+    showUpdates(state);
   } catch (failure) {
     error.textContent = failure.message;
   } finally {

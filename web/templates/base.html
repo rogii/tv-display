@@ -6,16 +6,20 @@
   <meta name="csrf-token" content="{{ csrf }}">
   <title>{% block title %}{% endblock %} · TV Display</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+  {% if section %}<script type="module" src="{{ url_for('static', filename='header.js') }}"></script>{% endif %}
   {% block scripts %}{% endblock %}
 </head>
 <body>
   {% if section %}
   <header class="topbar">
     <a class="brand" href="{{ url_for('dashboard') }}"><span class="display-mark" aria-hidden="true"></span> TV Display <span class="dev-build-tag" id="dev-build-tag"{% if not dev_build %} hidden{% endif %}>Dev build</span></a>
+    <div class="build-info"><span id="build-version">{{ build_version }}</span><a id="update-available" href="{{ url_for('host') }}#software" title="Update available" aria-label="Update available" hidden>↑</a></div>
     <nav aria-label="Administration">
       <a href="{{ url_for('dashboard') }}"{% if section == 'dashboard' %} aria-current="page"{% endif %}>Overview</a>
+      <a href="{{ url_for('host') }}"{% if section == 'host' %} aria-current="page"{% endif %}>Host</a>
       <a href="{{ url_for('content') }}"{% if section == 'content' %} aria-current="page"{% endif %}>Content</a>
     </nav>
+    <span id="connection-status" class="connection-status" role="status" data-state="connecting">Connecting…</span>
     <form action="{{ url_for('logout') }}" method="post">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="quiet" type="submit">Sign out</button>

@@ -113,8 +113,8 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
     ca-certificates curl cage cog dbus-user-session \
-    fonts-dejavu-core fonts-lato fonts-liberation gunicorn kbd libgl1-mesa-dri libpam-systemd \
-    openssl opentype-sanitizer python3-flask python3-icalendar python3-pil python3-recurring-ical-events wayland-utils
+    fonts-dejavu-core fonts-lato fonts-liberation grim gunicorn kbd libgl1-mesa-dri libpam-systemd \
+    openssl opentype-sanitizer polkitd python3-flask python3-icalendar python3-pil python3-recurring-ical-events wayland-utils
 
 apt_stage=$(mktemp -d)
 app_stage=
@@ -160,6 +160,9 @@ fi
 if ! id tv-display >/dev/null 2>&1; then
     useradd --system --user-group --home-dir /var/lib/tv-display --shell /usr/sbin/nologin tv-display
 fi
+if ! getent group tv-preview >/dev/null; then
+    groupadd --system tv-preview
+fi
 bash "$project_dir/system/install-cursor-theme" "$config_dir"
 if [[ -n $kiosk_url || ! -f $config_dir/kiosk-url ]]; then
     printf '%s\n' "${kiosk_url:-http://127.0.0.1:8080/}" >"$config_dir/kiosk-url"
@@ -186,6 +189,10 @@ if [[ ! -f $app_dir/current/release.json ]]; then
     app_stage=
 fi
 install -m 0644 "$project_dir/device-updates/updater.py" "$updater_dir/"
+if [[ ! -d /etc/polkit-1/rules.d ]]; then
+    install -d -m 0755 /etc/polkit-1/rules.d
+fi
+install -m 0644 "$project_dir/system/49-tv-display-power.rules" /etc/polkit-1/rules.d/
 install -m 0644 "$project_dir/system/tv-display.pam" /etc/pam.d/tv-display
 install -m 0644 "$project_dir"/system/*.service /etc/systemd/system/
 install -m 0644 "$project_dir/system/tv-display-updater.timer" /etc/systemd/system/

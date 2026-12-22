@@ -6,40 +6,82 @@ case "$url" in
     http://127.0.0.1:8080|http://127.0.0.1:8080/) url="http://127.0.0.1:8080/?hide_cursor=1" ;;
 esac
 
-if [[ -n ${RUNTIME_DIRECTORY:-} && -n ${WAYLAND_DISPLAY:-} ]]; then
-    kiosk_pid=$$
-    (
-        mode_file="$RUNTIME_DIRECTORY/hdmi-mode"
-        previous_mode=
-        while kill -0 "$kiosk_pid" 2>/dev/null; do
-            if mode=$(LC_ALL=C timeout 3 wayland-info -i wl_output 2>/dev/null | awk '
-                /^interface:/ { hdmi = 0 }
-                /^[[:space:]]+name: HDMI-/ { hdmi = 1 }
-                /^[[:space:]]+width:/ { width = $2; height = $5 }
-                hdmi && !found && /^[[:space:]]+flags:.*[[:space:]]current/ {
-                    if (width > 0 && height > 0) { print width, height; found = 1 }
-                }
-            ') && [[ $mode != "$previous_mode" ]]; then
-                printf '%s\n' "$mode" >"$mode_file.next"
+monitor_hdmi() {
+    local mode_file="$RUNTIME_DIRECTORY/hdmi-mode" screenshot="$RUNTIME_DIRECTORY/screenshot.png"
+    local previous_mode= mode= output width height next_capture=0 capture_failed=0
+    local capture_enabled=0
+    if command -v grim >/dev/null && id -Gn | tr ' ' '\n' | grep -qx tv-preview; then
+        capture_enabled=1
+    fi
+
+    while true; do
+        if mode=$(LC_ALL=C timeout -k 2 6 wayland-info -i wl_output 2>/dev/null | awk '
+            /^interface:/ { output = "" }
+            /^[[:space:]]+name: HDMI-/ { output = $2 }
+            /^[[:space:]]+width:/ { width = $2; height = $5 }
+            output && !found && /^[[:space:]]+flags:.*[[:space:]]current/ {
+                if (width > 0 && height > 0) { print output, width, height; found = 1 }
+            }
+        '); then
+            read -r output width height <<<"$mode"
+            if [[ $mode != "$previous_mode" ]]; then
+                if [[ -n $output ]]; then
+                    printf '%s %s\n' "$width" "$height" >"$mode_file.next"
+                else
+                    : >"$mode_file.next"
+                fi
                 mv -f "$mode_file.next" "$mode_file"
                 previous_mode=$mode
+                next_capture=0
             fi
-            sleep 5
-        done
-    ) &
-fi
+            if (( capture_enabled && SECONDS >= next_capture )) && [[ -n $output ]]; then
+                # A faster PNG encode and a bounded retry keep capture work small under load.
+                if (umask 077; timeout -k 2 20 grim -o "$output" -s 0.5 -t png -l 1 "$screenshot.next") &&
+                    chgrp tv-preview "$screenshot.next" && chmod 0640 "$screenshot.next"; then
+                    mv -f "$screenshot.next" "$screenshot"
+                    next_capture=$((SECONDS + 30))
+                    capture_failed=0
+                else
+                    rm -f "$screenshot.next"
+                    if (( ! capture_failed )); then
+                        echo "HDMI capture failed; retrying while retaining the last image." >&2
+                        capture_failed=1
+                    fi
+                    next_capture=$((SECONDS + 10))
+                fi
+            fi
+        fi
+        sleep 5
+    done
+}
 
 if [[ -x /usr/bin/cog ]]; then
-    exec /usr/bin/setpriv --inh-caps=-all --ambient-caps=-all -- \
-        /usr/bin/cog --platform=wl --webprocess-failure=exit "$url"
+    read -r _ memory_kib _ </proc/meminfo
+    if (( memory_kib <= 512 * 1024 )); then
+        export WEBKIT_SKIA_CPU_PAINTING_THREADS="${WEBKIT_SKIA_CPU_PAINTING_THREADS:-1}"
+        export WEBKIT_SKIA_GPU_PAINTING_THREADS="${WEBKIT_SKIA_GPU_PAINTING_THREADS:-1}"
+    fi
+    browser=(/usr/bin/setpriv --inh-caps=-all --ambient-caps=-all -- \
+        /usr/bin/cog --platform=wl --webprocess-failure=exit "$url")
+else
+    browser=(/usr/bin/chromium \
+        --ozone-platform=wayland \
+        --user-data-dir="$HOME/.config/tv-display-chromium" \
+        --password-store=basic \
+        --no-first-run --no-default-browser-check --noerrdialogs \
+        --disable-session-crashed-bubble --kiosk -- "$url")
 fi
 
-exec /usr/bin/chromium \
-    --ozone-platform=wayland \
-    --user-data-dir="$HOME/.config/tv-display-chromium" \
-    --password-store=basic \
-    --no-first-run \
-    --no-default-browser-check \
-    --noerrdialogs \
-    --disable-session-crashed-bubble \
-    --kiosk -- "$url"
+if [[ -z ${RUNTIME_DIRECTORY:-} || -z ${WAYLAND_DISPLAY:-} ]]; then
+    exec "${browser[@]}"
+fi
+
+# Reap the browser so a failed kiosk cannot leave the capture loop running against a dead view.
+"${browser[@]}" &
+browser_pid=$!
+monitor_hdmi &
+monitor_pid=$!
+trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+trap 'kill "$browser_pid" 2>/dev/null || true; exit 143' TERM
+trap 'kill "$browser_pid" 2>/dev/null || true; exit 130' INT
+wait "$browser_pid"

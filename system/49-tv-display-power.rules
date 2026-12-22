@@ -1,0 +1,9 @@
+// Allow only the display administration service account to request host power actions.
+polkit.addRule(function(action, subject) {
+    if (subject.user === "tv-display" &&
+        ["org.freedesktop.login1.reboot", "org.freedesktop.login1.reboot-multiple-sessions",
+         "org.freedesktop.login1.power-off", "org.freedesktop.login1.power-off-multiple-sessions"]
+        .indexOf(action.id) !== -1) {
+        return polkit.Result.YES;
+    }
+});

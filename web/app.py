@@ -7,6 +7,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import subprocess
 import time
 import uuid
 from collections import deque
@@ -18,23 +19,26 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from flask import (
-    Flask, abort, jsonify, redirect, render_template, request, send_file,
+    Flask, Response, abort, jsonify, redirect, render_template, request, send_file,
     session, url_for,
 )
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 
+import host_metrics
 import software_updates
 from calendar_feed import CalendarRefresh, calendar_options, calendar_view, subscription_url
 from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
 from layout_assets import (
     FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
-    image_type, media_references, sanitize_font, store_font, store_image,
+    image_type, media_references, playback_image, sanitize_font, store_font, store_image, uploaded_image,
 )
 
 ROTATIONS = (0, 90, 180, 270)
 FRAME_LIMIT = 2000
+SCREENSHOT = Path("/run/tv-display-kiosk/screenshot.png")
 HDMI_MODE = Path("/run/tv-display-kiosk/hdmi-mode")
+PLAYBACK_IMAGE_EDGE = 1440
 DEFAULT_BACKGROUND = {"color": "#080e12", "image": None}
 FONT_DIR = Path("/usr/share/fonts/truetype")
 BUILTIN_FONTS = {
@@ -276,6 +280,9 @@ def host_status():
 
 def create_app():
     role = os.environ.get("TV_DISPLAY_ROLE", "admin")
+    # Keep conversions out of the admin process and serialize them on low-memory players.
+    low_memory_player = role == "player" and os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") <= 512 * 1024**2
+    playback_image_lock = Lock()
     db_path = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/tv-display")) / "display.sqlite3"
     installed = software_updates.read_json(Path(__file__).resolve().parents[1] / "release.json")
     with database(db_path) as db:
@@ -308,6 +315,8 @@ def create_app():
         db.execute("BEGIN IMMEDIATE")
         if not any(row["name"] == "background" for row in db.execute("PRAGMA table_info(display)")):
             db.execute("ALTER TABLE display ADD COLUMN background TEXT")
+        if not any(row["name"] == "pushed_at" for row in db.execute("PRAGMA table_info(display)")):
+            db.execute("ALTER TABLE display ADD COLUMN pushed_at INTEGER")
         migrate_media_folders(db)
 
     app = Flask(__name__)
@@ -347,8 +356,15 @@ def create_app():
                 ).fetchone()
         if not asset:
             abort(404)
-        return send_file(io.BytesIO(asset["image"]), mimetype=asset["mime"],
-                         download_name=asset["name"], etag=media_id, max_age=86400)
+        data, mime, etag = asset["image"], asset["mime"], media_id
+        if low_memory_player and mime in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+            etag = f"{media_id}-low-memory-v1"
+            if request.if_none_match.contains_weak(etag):
+                return Response(status=304, headers={"ETag": f'"{etag}"', "Cache-Control": "public, max-age=86400"})
+            with playback_image_lock:
+                data, mime = playback_image(data, mime, PLAYBACK_IMAGE_EDGE)
+        return send_file(io.BytesIO(data), mimetype=mime,
+                         download_name=asset["name"], etag=etag, max_age=86400)
 
     def font_response(font_id):
         if font_id in BUILTIN_FONTS:
@@ -414,13 +430,17 @@ def create_app():
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True,
                       SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=28800)
     app.session_interface = AdminSessionInterface()
+    metrics_path = db_path.with_name("host-metrics.sqlite3")
+    if os.environ.get("TV_DISPLAY_MONITOR") == "1":
+        host_metrics.start(metrics_path, host_status)
     failures = deque()
     login_lock = Lock()
 
     @app.context_processor
     def form_token():
         return {"csrf": session.setdefault("csrf", secrets.token_urlsafe(32)),
-                "dev_build": installed.get("channel") == "dev"}
+                "dev_build": installed.get("channel") == "dev",
+                "build_version": installed.get("semver", "Source")}
 
     @app.before_request
     def check_form_token():
@@ -474,6 +494,68 @@ def create_app():
     @signed_in
     def dashboard():
         return render_template("dashboard.html", section="dashboard")
+
+    @app.get("/host")
+    @signed_in
+    def host():
+        return render_template("host.html", section="host", power_available=os.environ.get("TV_DISPLAY_POWER") == "1")
+
+    @app.get("/api/preview")
+    @signed_in
+    def preview():
+        with database(db_path) as db:
+            layout = db.execute("SELECT pushed_at, rotation FROM display WHERE id = 1").fetchone()
+        try:
+            captured = SCREENSHOT.stat().st_mtime
+            if not os.access(SCREENSHOT, os.R_OK):
+                captured = None
+        except OSError:
+            captured = None
+        return dict(hostname=socket.gethostname(), layout_pushed=layout["pushed_at"],
+                    rotation=layout["rotation"], captured_at=captured,
+                    stale=captured is not None and time.time() - captured > 90)
+
+    @app.get("/api/preview/image")
+    @signed_in
+    def preview_image():
+        try:
+            # Open before serving so a concurrent atomic capture cannot change this response.
+            stream = SCREENSHOT.open("rb")
+        except OSError:
+            abort(404)
+        return send_file(stream, mimetype="image/png", download_name="screen.png")
+
+    @app.get("/api/host/history")
+    @signed_in
+    def metric_history():
+        now = int(time.time())
+        try:
+            samples = host_metrics.history(metrics_path, now)
+        except sqlite3.Error:
+            return {"error": "Host metric history is temporarily unavailable."}, 503
+        return dict(samples=samples, now=now, interval=host_metrics.INTERVAL,
+                    duration=host_metrics.HISTORY_SECONDS)
+
+    @app.post("/api/host/power")
+    @signed_in
+    def host_power():
+        payload = request.get_json()
+        action = payload.get("action") if isinstance(payload, dict) else None
+        if action not in ("reboot", "poweroff"):
+            return {"error": "Choose restart or shutdown."}, 400
+        if os.environ.get("TV_DISPLAY_POWER") != "1":
+            return {"error": "Power controls require the updated host installation."}, 503
+        state = software_updates.get_status(db_path.with_name("update-request.json"), installed)
+        if state["phase"] in software_updates.ACTIVE_PHASES:
+            return {"error": "Wait for software installation to finish before changing power state."}, 409
+        method = {"reboot": "Reboot", "poweroff": "PowerOff"}[action]
+        try:
+            subprocess.run(["busctl", "--system", "call", "org.freedesktop.login1",
+                            "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
+                            method, "b", "false"], check=True, timeout=10, capture_output=True)
+        except (OSError, subprocess.SubprocessError):
+            return {"error": "The host did not authorize or complete the power request. Check the installed power policy."}, 503
+        return {"action": action}, 202
 
     def private_calendar_setup():
         host = urlsplit(request.host_url).hostname
@@ -570,9 +652,9 @@ def create_app():
             except (ValueError, AttributeError, TypeError) as error:
                 return {"error": str(error) or "Invalid frame."}, 400
             updated = db.execute(
-                "UPDATE display SET frames = ?, background = ?, rotation = ?, revision = revision + 1 "
+                "UPDATE display SET frames = ?, background = ?, rotation = ?, revision = revision + 1, pushed_at = ? "
                 "WHERE id = 1 AND revision = ?",
-                (json.dumps(layout["frames"]), json.dumps(layout["background"]), layout["rotation"], payload["revision"]),
+                (json.dumps(layout["frames"]), json.dumps(layout["background"]), layout["rotation"], int(time.time()), payload["revision"]),
             )
             if not updated.rowcount:
                 return {"error": "The display changed in another session. Reload before saving."}, 409
@@ -693,8 +775,8 @@ def create_app():
                     scale = min(max(1, lower), upper)
                     frame["w"] = round(width * scale)
                     frame["h"] = round(height * scale)
-            db.execute("UPDATE display SET rotation = ?, frames = ?, revision = revision + 1 WHERE id = 1",
-                       (rotation, json.dumps(frames)))
+            db.execute("UPDATE display SET rotation = ?, frames = ?, revision = revision + 1, pushed_at = ? WHERE id = 1",
+                       (rotation, json.dumps(frames), int(time.time())))
             return display_settings(db)
 
     @app.get("/api/media")
@@ -741,6 +823,7 @@ def create_app():
             return {"error": "Upload images up to 12 MiB each."}, 413
         try:
             mime = image_type(data)
+            data, mime = uploaded_image(data, mime)
             name = asset_name(asset.filename, 128, "Image")
             with database(db_path) as db:
                 db.execute("BEGIN IMMEDIATE")

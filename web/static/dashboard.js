@@ -1,65 +1,61 @@
-import { api, update } from "./common.js";
+import { api } from "./common.js";
 
-const notice = document.querySelector("#notice");
-const rotations = [...document.querySelectorAll("#rotations button")];
 const text = (id, value) => { document.getElementById(id).textContent = value; };
+const format = timestamp => timestamp ? new Date(timestamp * 1000).toLocaleString() : "Not recorded";
+const preview = document.getElementById("display-screenshot");
+const image = new Image();
+const placeholder = document.getElementById("preview-placeholder");
+const refresh = document.getElementById("refresh-preview");
+let capture, rotation, busy = false;
 
-function bytes(value) {
-  const unit = value >= 1024 ** 3 ? 1024 ** 3 : 1024 ** 2;
-  return `${(value / unit).toFixed(1)} ${unit === 1024 ** 3 ? "GiB" : "MiB"}`;
-}
-
-async function showStatus() {
+async function showPreview() {
+  if (busy) return;
+  busy = true;
+  refresh.disabled = true;
   try {
-    const { hostname, uptime, memory, disk } = await api("/api/status");
-    const days = Math.floor(uptime / 86400);
-    const hours = Math.floor(uptime / 3600) % 24;
-    const minutes = Math.floor(uptime / 60) % 60;
-    text("hostname", hostname);
-    text("uptime", days ? `${days}d ${hours}h ${minutes}m` : `${hours}h ${minutes}m`);
-    text("memory-used", bytes(memory.used));
-    text("memory-total", `of ${bytes(memory.total)}`);
-    document.getElementById("memory-progress").value = 100 * memory.used / memory.total;
-    text("disk-used", bytes(disk.used));
-    text("disk-free", `${bytes(disk.free)} available of ${bytes(disk.total)}`);
-    document.getElementById("disk-progress").value = 100 * disk.used / disk.total;
-  } catch {
-    text("hostname", "Host status unavailable");
-  }
-}
-
-function showRotation(angle) {
-  for (const button of rotations) {
-    button.setAttribute("aria-pressed", String(Number(button.value) === angle));
-    button.disabled = false;
-  }
-}
-
-async function loadRotation() {
-  try {
-    showRotation((await api("/api/layout")).rotation);
-  } catch (error) {
-    notice.textContent = error.message;
-    notice.classList.add("error");
-  }
-}
-
-for (const button of rotations) {
-  button.addEventListener("click", async () => {
-    for (const item of rotations) item.disabled = true;
-    notice.classList.remove("error");
-    notice.textContent = "Applying rotation…";
-    try {
-      showRotation((await update("/api/rotation", { rotation: Number(button.value) })).rotation);
-      notice.textContent = "Rotation saved.";
-    } catch (error) {
-      notice.textContent = error.message;
-      notice.classList.add("error");
-      for (const item of rotations) item.disabled = false;
+    const state = await api("/api/preview");
+    text("hostname", state.hostname);
+    text("layout-pushed", format(state.layout_pushed));
+    text("last-checked", new Date().toLocaleString());
+    text("captured-at", format(state.captured_at));
+    if (state.captured_at && state.captured_at !== capture) {
+      capture = state.captured_at;
+      rotation = state.rotation;
+      image.src = "/api/preview/image?t=" + capture;
     }
-  });
+    if (!state.captured_at) {
+      preview.hidden = true;
+      placeholder.hidden = false;
+      capture = undefined;
+    }
+    text("preview-status", !state.captured_at ? "Screenshot not available. The TV needs capture support and a connected display."
+      : state.stale ? "Showing the last captured screenshot; the TV has not refreshed it recently." : "Automatically refreshes every 30 seconds.");
+  } catch {
+    text("preview-status", "Could not reach the TV. Any visible screenshot may be out of date.");
+  } finally {
+    refresh.disabled = false;
+    busy = false;
+  }
 }
-
-showStatus();
-loadRotation();
-setInterval(showStatus, 15000);
+image.addEventListener("load", () => {
+  if (!capture) return;
+  const { naturalWidth, naturalHeight } = image;
+  const sideways = rotation % 180 !== 0;
+  preview.width = sideways ? naturalHeight : naturalWidth;
+  preview.height = sideways ? naturalWidth : naturalHeight;
+  const context = preview.getContext("2d");
+  context.translate(preview.width / 2, preview.height / 2);
+  context.rotate(-rotation * Math.PI / 180);
+  context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
+  preview.hidden = false;
+  placeholder.hidden = true;
+});
+image.addEventListener("error", () => {
+  preview.hidden = true;
+  placeholder.hidden = false;
+  capture = undefined;
+  text("preview-status", "Screenshot could not be loaded.");
+});
+refresh.addEventListener("click", showPreview);
+showPreview();
+setInterval(showPreview, 30000);

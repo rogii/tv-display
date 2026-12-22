@@ -6,11 +6,14 @@ ConditionPathExists=/etc/tv-display/admin-auth.json
 Type=notify
 NotifyAccess=main
 User=tv-display
+SupplementaryGroups=tv-preview
 StateDirectory=tv-display
 StateDirectoryMode=0750
 WorkingDirectory=/usr/local/lib/tv-display/current/web
 LoadCredential=admin-auth.json:/etc/tv-display/admin-auth.json
 Environment=TV_DISPLAY_ROLE=admin
+Environment=TV_DISPLAY_MONITOR=1
+Environment=TV_DISPLAY_POWER=1
 ExecStart=/usr/bin/gunicorn --bind 127.0.0.1:8081 --workers 1 --threads 2 --timeout 60 'app:create_app()'
 Restart=on-failure
 RestartSec=3s

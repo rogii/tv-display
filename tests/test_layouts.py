@@ -72,6 +72,63 @@ class LayoutTests(unittest.TestCase):
         return admin.post("/api/layout/import", headers=CSRF,
                           data={"layout": (io.BytesIO(archive), "layout.zip")})
 
+    def test_upload_fits_full_hd_using_display_orientation(self):
+        admin, _ = self.make_display()
+        original = Image.new("RGB", (2400, 1600), "#5683a2")
+        for orientation, size in ((1, (1620, 1080)), (6, (1080, 1620))):
+            with self.subTest(orientation=orientation):
+                source = io.BytesIO()
+                exif = Image.Exif()
+                exif[274] = orientation
+                original.save(source, "JPEG", exif=exif)
+                asset_id = self.upload(admin, source.getvalue(), "large.jpg")
+                with admin.get(f"/media/slideshows/{asset_id}") as response:
+                    self.assertEqual(response.status_code, 200)
+                    with Image.open(io.BytesIO(response.data)) as stored:
+                        self.assertEqual(stored.size, size)
+                        self.assertEqual(stored.getexif().get(274, 1), 1)
+
+    def test_low_memory_player_bounds_still_images(self):
+        with patch("app.os.sysconf", side_effect=lambda key: {"SC_PHYS_PAGES": 100_000, "SC_PAGE_SIZE": 4096}[key]):
+            admin, player = self.make_display()
+        original = io.BytesIO()
+        Image.new("RGBA", (1800, 900), (40, 100, 120, 90)).save(original, "PNG")
+        asset_id = self.upload(admin, original.getvalue(), "large.png", folder="logos")
+        url = f"/media/{asset_id}"
+        self.assertEqual(player.get(url).status_code, 404)
+        published = admin.put("/api/layout", headers=CSRF, json=dict(
+            revision=0, frames=[frame("image", image=asset_id, fit="contain")]))
+        self.assertEqual(published.status_code, 200)
+
+        with player.get(url) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "image/png")
+            with Image.open(io.BytesIO(response.data)) as rendered:
+                self.assertEqual(rendered.size, (1440, 720))
+                self.assertEqual(rendered.getpixel((0, 0))[3], 90)
+            self.assertEqual(player.get(url, headers={"If-None-Match": response.headers["ETag"]}).status_code, 304)
+        with admin.get(f"/media/logos/{asset_id}") as response:
+            self.assertEqual(response.data, original.getvalue())
+
+    def test_low_memory_player_uses_still_frame_for_large_animation(self):
+        with patch("app.os.sysconf", side_effect=lambda key: {"SC_PHYS_PAGES": 100_000, "SC_PAGE_SIZE": 4096}[key]):
+            admin, player = self.make_display()
+        frames = [Image.new("RGB", (1024, 1024), (n * 25, 30, 50)) for n in range(9)]
+        original = io.BytesIO()
+        frames[0].save(original, "GIF", save_all=True, append_images=frames[1:], duration=100, loop=0)
+        asset_id = self.upload(admin, original.getvalue(), "large.gif", folder="backgrounds")
+        published = admin.put("/api/layout", headers=CSRF, json=dict(
+            revision=0, frames=[], background=dict(color="#080e12", image=asset_id)))
+        self.assertEqual(published.status_code, 200)
+
+        with player.get(f"/media/{asset_id}") as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "image/png")
+            with Image.open(io.BytesIO(response.data)) as rendered:
+                self.assertEqual(rendered.convert("RGB").getpixel((0, 0)), (0, 30, 50))
+        with admin.get(f"/media/backgrounds/{asset_id}") as response:
+            self.assertEqual(response.data, original.getvalue())
+
     def test_round_trip_between_displays_with_uploaded_font(self):
         source, source_player = self.make_display()
         destination, player = self.make_display()
