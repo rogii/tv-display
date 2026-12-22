@@ -67,7 +67,7 @@ export function paintText(element, frame, system) {
   element.style.color = frame.color;
 }
 
-export function paintBackground(element, background) {
+export function paintBackground(element, background, mediaURL = id => `/media/${id}`) {
   element.style.backgroundColor = background.color;
-  element.style.backgroundImage = background.image ? `url("/media/${background.image}")` : "";
+  element.style.backgroundImage = background.image ? `url("${mediaURL(background.image)}")` : "";
 }

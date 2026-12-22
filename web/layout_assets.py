@@ -14,6 +14,7 @@ IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WE
 SVG_MIME = "image/svg+xml"
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_LIBRARY = 512 * 1024 * 1024
+PLAYBACK_ANIMATION_BYTES = 32 * 1024 * 1024
 FONT_INPUT_LIMIT = 4 * 1024 * 1024
 FONT_OUTPUT_LIMIT = 8 * 1024 * 1024
 FONT_LIBRARY_LIMIT = 48 * 1024 * 1024
@@ -61,6 +62,41 @@ def image_type(data):
     except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as error:
         raise ValueError("Upload a valid SVG, JPEG, PNG, GIF or WebP image.") from error
     return mime
+
+
+def playback_image(data, mime, max_edge):
+    """Keep the decoded image footprint manageable on a low-memory player."""
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(io.BytesIO(data), formats=list(IMAGE_TYPES)) as source:
+            image_format = source.format
+            if getattr(source, "is_animated", False):
+                if 4 * math.prod(source.size) * source.n_frames <= PLAYBACK_ANIMATION_BYTES:
+                    return data, mime
+                source.seek(0)
+                image_format = "PNG"
+            elif max(source.size) <= max_edge:
+                return data, mime
+            elif image_format == "GIF":
+                image_format = "PNG"
+            if image_format == "JPEG":
+                scale = max_edge / max(source.size)
+                source.draft(source.mode, tuple(max(1, round(edge * scale)) for edge in source.size))
+            image = ImageOps.exif_transpose(source)
+            if image.mode in ("1", "P"):
+                image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+            elif "transparency" in image.info and image.mode in ("L", "RGB"):
+                image = image.convert("RGBA")
+            image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+            output = io.BytesIO()
+            options = {"compress_level": 1} if image_format == "PNG" else {"quality": 88}
+            if image.info.get("icc_profile"):
+                options["icc_profile"] = image.info["icc_profile"]
+            image.save(output, image_format, **options)
+            return output.getvalue(), IMAGE_TYPES[image_format]
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return data, mime
 
 
 def sanitize_font(data, sanitizer):

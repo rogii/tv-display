@@ -10,6 +10,8 @@ let revision;
 const renderedText = [];
 const renderedCalendars = new Map();
 const timers = [];
+// Old kiosk caches can still hold the larger original at the unversioned URL.
+const mediaURL = id => `/media/${id}?playback=1`;
 
 function render(layout) {
   for (const timer of timers.splice(0)) clearInterval(timer);
@@ -19,7 +21,7 @@ function render(layout) {
   display.classList.toggle("portrait", layout.rotation % 180 !== 0);
   display.style.setProperty("--rotation", `${layout.rotation}deg`);
   const background = layout.background || { color: "#080e12", image: null };
-  paintBackground(display, background);
+  paintBackground(display, background, mediaURL);
 
   if (!layout.frames.length && !background.image && background.color === "#080e12") {
     const empty = display.appendChild(document.createElement("p"));
@@ -62,7 +64,7 @@ function render(layout) {
         const image = element.appendChild(document.createElement("img"));
         image.alt = frame.name;
         image.style.objectFit = frame.fit;
-        image.src = `/media/${frame.image}`;
+        image.src = mediaURL(frame.image);
       }
     }
     if (frame.kind === "slideshow" && frame.images.length) {
@@ -70,7 +72,7 @@ function render(layout) {
       image.alt = frame.name;
       image.style.objectFit = frame.fit;
       let step = 0;
-      const show = () => { image.src = `/media/${frame.images[step++ % frame.images.length]}`; };
+      const show = () => { image.src = mediaURL(frame.images[step++ % frame.images.length]); };
       show();
       if (frame.images.length > 1) timers.push(setInterval(show, frame.seconds * 1000));
     }

@@ -19,7 +19,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from flask import (
-    Flask, abort, jsonify, redirect, render_template, request, send_file,
+    Flask, Response, abort, jsonify, redirect, render_template, request, send_file,
     session, url_for,
 )
 from flask.sessions import SecureCookieSessionInterface
@@ -31,13 +31,14 @@ from calendar_feed import CalendarRefresh, calendar_options, calendar_view, subs
 from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
 from layout_assets import (
     FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
-    image_type, media_references, sanitize_font, store_font, store_image,
+    image_type, media_references, playback_image, sanitize_font, store_font, store_image,
 )
 
 ROTATIONS = (0, 90, 180, 270)
 FRAME_LIMIT = 2000
 SCREENSHOT = Path("/run/tv-display-kiosk/screenshot.png")
 HDMI_MODE = Path("/run/tv-display-kiosk/hdmi-mode")
+PLAYBACK_IMAGE_EDGE = 1440
 DEFAULT_BACKGROUND = {"color": "#080e12", "image": None}
 FONT_DIR = Path("/usr/share/fonts/truetype")
 BUILTIN_FONTS = {
@@ -279,6 +280,9 @@ def host_status():
 
 def create_app():
     role = os.environ.get("TV_DISPLAY_ROLE", "admin")
+    # Keep conversions out of the admin process and serialize them on low-memory players.
+    low_memory_player = role == "player" and os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") <= 512 * 1024**2
+    playback_image_lock = Lock()
     db_path = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/tv-display")) / "display.sqlite3"
     installed = software_updates.read_json(Path(__file__).resolve().parents[1] / "release.json")
     with database(db_path) as db:
@@ -352,8 +356,15 @@ def create_app():
                 ).fetchone()
         if not asset:
             abort(404)
-        return send_file(io.BytesIO(asset["image"]), mimetype=asset["mime"],
-                         download_name=asset["name"], etag=media_id, max_age=86400)
+        data, mime, etag = asset["image"], asset["mime"], media_id
+        if low_memory_player and mime in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+            etag = f"{media_id}-low-memory-v1"
+            if request.if_none_match.contains_weak(etag):
+                return Response(status=304, headers={"ETag": f'"{etag}"', "Cache-Control": "public, max-age=86400"})
+            with playback_image_lock:
+                data, mime = playback_image(data, mime, PLAYBACK_IMAGE_EDGE)
+        return send_file(io.BytesIO(data), mimetype=mime,
+                         download_name=asset["name"], etag=etag, max_age=86400)
 
     def font_response(font_id):
         if font_id in BUILTIN_FONTS:
