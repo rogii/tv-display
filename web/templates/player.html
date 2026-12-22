@@ -1,13 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ language }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TV Display</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='player.css') }}">
   <script type="module" src="{{ url_for('static', filename='player.js') }}"></script>
+  <script type="application/json" id="translations">{{ translations|tojson }}</script>
 </head>
 <body>
-  <main id="display" aria-label="TV display"></main>
+  <main id="display" aria-label="{{ t("TV display") }}"></main>
 </body>
 </html>

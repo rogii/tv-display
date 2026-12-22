@@ -13,13 +13,13 @@ import uuid
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from threading import Lock
 from urllib.parse import urlsplit
 
 from flask import (
-    Flask, Response, abort, jsonify, redirect, render_template, request, send_file,
+    Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file,
     session, url_for,
 )
 from flask.sessions import SecureCookieSessionInterface
@@ -29,6 +29,7 @@ import host_metrics
 import software_updates
 from calendar_feed import CalendarRefresh, calendar_options, calendar_view, subscription_url
 from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
+from localization import CATALOG, LANGUAGES, translate
 from layout_assets import (
     FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
     image_type, media_references, playback_image, sanitize_font, store_font, store_image, uploaded_image,
@@ -111,6 +112,11 @@ def display_settings(db):
     row = db.execute("SELECT rotation, revision, frames, background FROM display WHERE id = 1").fetchone()
     return {"rotation": row["rotation"], "revision": row["revision"], "frames": json.loads(row["frames"]),
             "background": json.loads(row["background"]) if row["background"] else DEFAULT_BACKGROUND}
+
+
+def display_language(db):
+    language = db.execute("SELECT language FROM display WHERE id = 1").fetchone()["language"]
+    return language if language in LANGUAGES else "en"
 
 
 def stored_layouts(db):
@@ -313,14 +319,29 @@ def create_app():
             );
         """)
         db.execute("BEGIN IMMEDIATE")
-        if not any(row["name"] == "background" for row in db.execute("PRAGMA table_info(display)")):
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(display)")}
+        if "background" not in columns:
             db.execute("ALTER TABLE display ADD COLUMN background TEXT")
-        if not any(row["name"] == "pushed_at" for row in db.execute("PRAGMA table_info(display)")):
+        if "pushed_at" not in columns:
             db.execute("ALTER TABLE display ADD COLUMN pushed_at INTEGER")
+        if "language" not in columns:
+            db.execute("ALTER TABLE display ADD COLUMN language TEXT NOT NULL DEFAULT 'en'")
         migrate_media_folders(db)
 
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=MAX_UPLOAD + 65536, MAX_FORM_PARTS=8)
+
+    def language():
+        if "display_language" not in g:
+            with database(db_path) as db:
+                g.display_language = display_language(db)
+        return g.display_language
+
+    @app.context_processor
+    def localization():
+        selected = language()
+        return {"language": selected, "languages": LANGUAGES, "t": partial(translate, selected),
+                "translations": CATALOG if role == "player" or selected == "sv" else {}}
 
     @app.after_request
     def secure_headers(response):
@@ -396,12 +417,14 @@ def create_app():
             now = datetime.now(timezone.utc)
             with database(db_path) as db:
                 settings = display_settings(db)
+                selected = display_language(db)
                 calendars = [(frame, db.execute("SELECT * FROM calendar_sources WHERE id = ?",
                                                  (frame["id"],)).fetchone())
                              for frame in settings["frames"] if frame["kind"] == "calendar"]
             agenda = {frame["id"]: calendar_view(frame, source, now) for frame, source in calendars}
             calendar_refresh.schedule(calendars, now)
-            response = jsonify(dict(settings, agenda=agenda, system=system_values(installed, settings["rotation"])))
+            response = jsonify(dict(settings, language=selected, agenda=agenda,
+                                    system=system_values(installed, settings["rotation"])))
             response.headers["Cache-Control"] = "no-store"
             return response
 
@@ -499,6 +522,16 @@ def create_app():
     @signed_in
     def host():
         return render_template("host.html", section="host", power_available=os.environ.get("TV_DISPLAY_POWER") == "1")
+
+    @app.post("/host/language")
+    @signed_in
+    def set_language():
+        selected = request.form.get("language")
+        if selected not in LANGUAGES:
+            abort(400)
+        with database(db_path) as db:
+            db.execute("UPDATE display SET language = ? WHERE id = 1", (selected,))
+        return redirect(url_for("host"), code=303)
 
     @app.get("/api/preview")
     @signed_in

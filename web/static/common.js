@@ -1,3 +1,5 @@
+import { t } from "./localization.js";
+
 export async function request(path, options = {}) {
   const headers = new Headers(options.headers);
   if (options.method) {
@@ -6,7 +8,7 @@ export async function request(path, options = {}) {
   const response = await fetch(path, { ...options, headers, cache: "no-store" });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || "The display could not complete that request.");
+    throw new Error(t(body.error || "The display could not complete that request."));
   }
   return response;
 }

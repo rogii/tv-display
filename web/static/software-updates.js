@@ -1,4 +1,5 @@
 import { api, update } from "./common.js";
+import { t } from "./localization.js";
 
 const installed = document.querySelector("#installed-release");
 const channel = document.querySelector("#release-channel");
@@ -12,14 +13,14 @@ const notes = document.querySelector("#release-notes");
 const error = document.querySelector("#update-error");
 const activePhases = ["queued", "downloading", "installing", "recovering"];
 const phaseLabels = {
-  queued: "Queued",
-  downloading: "Downloading and verifying",
-  installing: "Installing and checking services",
-  recovering: "Restoring the previous version",
-  installed: "Installed",
-  rolled_back: "Rolled back",
-  failed: "Update failed",
-  unavailable: "Release unavailable",
+  queued: t("Queued"),
+  downloading: t("Downloading and verifying"),
+  installing: t("Installing and checking services"),
+  recovering: t("Restoring the previous version"),
+  installed: t("Installed"),
+  rolled_back: t("Rolled back"),
+  failed: t("Update failed"),
+  unavailable: t("Release unavailable"),
 };
 let busy = false;
 let observedRequest;
@@ -44,7 +45,7 @@ function showInstallation(state) {
   }
   if (!dialog.open) return;
   const stage = { queued: 1, downloading: 2, installing: 3, installed: 4 }[state.phase];
-  target.textContent = state.target ? "Target version: " + state.target : "Selected release";
+  target.textContent = state.target ? t("Target version: {version}", { version: state.target }) : t("Selected release");
   if (stage == null) progress.removeAttribute("value");
   else progress.value = stage;
   progress.hidden = !active && state.phase !== "installed";
@@ -52,8 +53,8 @@ function showInstallation(state) {
     step.classList.toggle("step-complete", stage != null && (index + 1 < stage || state.phase === "installed"));
     step.classList.toggle("step-current", index + 1 === stage && active);
   }
-  detail.textContent = phaseLabels[state.phase] || "Waiting for updater…";
-  if (active) detail.textContent += ". The admin connection may briefly restart.";
+  detail.textContent = phaseLabels[state.phase] || t("Waiting for updater…");
+  if (active) detail.textContent += ". " + t("The admin connection may briefly restart.");
 }
 
 function releaseNotes() {
@@ -67,26 +68,26 @@ function showUpdates(state) {
   latestState = state;
   viewUpdate.hidden = !phaseLabels[state.phase];
   showInstallation(state);
-  installed.textContent = state.installed || "Source installation";
-  channel.textContent = { production: "Production", dev: "Development" }[state.installed_channel] || "—";
+  installed.textContent = state.installed || t("Source installation");
+  channel.textContent = { production: t("Production"), dev: t("Development") }[state.installed_channel] || "—";
   devBuild.hidden = state.installed_channel !== "dev";
   devToggle.checked = state.dev_enabled;
   devToggle.disabled = !state.dev_configured || active;
   devHelp.textContent = state.dev_configured
-    ? "Choose a release to change the installed version."
-    : "Install a trusted dev release key on the Pi to use this option.";
-  let message = "Set a trusted release key on the Pi to enable updates.";
+    ? t("Choose a release to change the installed version.")
+    : t("Install a trusted dev release key on the Pi to use this option.");
+  let message = t("Set a trusted release key on the Pi to enable updates.");
   if (state.production_configured || state.dev_configured) {
     if (!state.production_configured && !state.dev_enabled) {
-      message = "No production release key is installed.";
+      message = t("No production release key is installed.");
     } else if (state.check_failed) {
-      message = "Could not check GitHub for releases.";
+      message = t("Could not check GitHub for releases.");
     } else if (!state.checked_at) {
-      message = "Waiting for the first release check.";
+      message = t("Waiting for the first release check.");
     } else if (state.releases.length) {
-      message = "A software update is available.";
+      message = t("A software update is available.");
     } else {
-      message = "No newer releases are available.";
+      message = t("No newer releases are available.");
     }
     const phase = phaseLabels[state.phase];
     if (phase) {
@@ -100,7 +101,7 @@ function showUpdates(state) {
       state.releases.some((release, index) => release.tag !== releases.options[index].value)) {
     const selected = releases.value;
     releases.replaceChildren(...state.releases.map(({ semver, channel, tag }) =>
-      new Option(channel === "dev" ? `${semver} (Dev)` : semver, tag)));
+      new Option(channel === "dev" ? t("{version} (Dev)", { version: semver }) : semver, tag)));
     if (state.releases.some(release => release.tag === selected)) releases.value = selected;
     else if (releases.options.length) releases.selectedIndex = 0;
     releaseNotes();
@@ -115,8 +116,8 @@ async function refreshUpdates() {
   try {
     showUpdates(await api("/api/software-updates", { signal: controller.signal }));
   } catch {
-    const message = "Update status is temporarily unavailable.";
-    if (dialog.open) detail.textContent = "Connection lost. Waiting for the updater and admin service to return…";
+    const message = t("Update status is temporarily unavailable.");
+    if (dialog.open) detail.textContent = t("Connection lost. Waiting for the updater and admin service to return…");
     if (status.textContent !== message) status.textContent = message;
   } finally {
     clearTimeout(timer);

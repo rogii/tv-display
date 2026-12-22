@@ -1,4 +1,5 @@
 import { api, paintBackground, paintText, placeFrame, trackDisplayHeight } from "./common.js";
+import { locale, t } from "./localization.js";
 
 if (new URLSearchParams(location.search).get("hide_cursor") === "1") {
   document.documentElement.classList.add("hide-cursor");
@@ -26,7 +27,7 @@ function render(layout) {
   if (!layout.frames.length && !background.image && background.color === "#080e12") {
     const empty = display.appendChild(document.createElement("p"));
     empty.className = "empty";
-    empty.textContent = "No content has been published.";
+    empty.textContent = t("No content has been published.");
   }
   for (const frame of layout.frames) {
     const element = display.appendChild(document.createElement("section"));
@@ -80,7 +81,7 @@ function render(layout) {
 }
 
 function renderAgenda(view, data) {
-  const snapshot = JSON.stringify(data);
+  const snapshot = JSON.stringify([locale(), data]);
   if (view.snapshot === snapshot) return;
   view.snapshot = snapshot;
   const { agenda, zone } = view;
@@ -88,17 +89,18 @@ function renderAgenda(view, data) {
 
   if (data.events.length) {
     const list = agenda.appendChild(document.createElement("ol"));
-    const dates = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-    const dateTimes = new Intl.DateTimeFormat(undefined, {
-      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone,
+    const dateFields = { weekday: "short", month: "short", day: "numeric" };
+    const dates = new Intl.DateTimeFormat(locale(), { ...dateFields, timeZone: "UTC" });
+    const dateTimes = new Intl.DateTimeFormat(locale(), {
+      ...dateFields, hour: "numeric", minute: "2-digit", timeZone: zone,
     });
     for (const event of data.events) {
       const row = list.appendChild(document.createElement("li"));
       const time = row.appendChild(document.createElement("time"));
       const date = event.all_day ? new Date(`${event.start}T00:00:00Z`) : new Date(event.start * 1000);
       time.dateTime = event.all_day ? event.start : date.toISOString();
-      time.textContent = event.all_day ? `${dates.format(date)} · All day` : dateTimes.format(date);
-      row.appendChild(document.createElement("span")).textContent = event.title;
+      time.textContent = event.all_day ? `${dates.format(date)} · ${t("All day")}` : dateTimes.format(date);
+      row.appendChild(document.createElement("span")).textContent = event.untitled ? t("Untitled event") : event.title;
     }
   }
 
@@ -113,13 +115,20 @@ function renderAgenda(view, data) {
   if (message) {
     const status = agenda.appendChild(document.createElement("p"));
     status.className = "calendar-status";
-    status.textContent = message;
+    status.textContent = t(message);
   }
 }
 
 async function refresh() {
   try {
     const layout = await api("/api/display");
+    const language = layout.language || "en";
+    if (document.documentElement.lang !== language) {
+      document.documentElement.lang = language;
+      display.setAttribute("aria-label", t("TV display"));
+      const empty = display.querySelector(".empty");
+      if (empty) empty.textContent = t("No content has been published.");
+    }
     if (revision !== layout.revision) {
       render(layout);
       revision = layout.revision;
@@ -129,7 +138,7 @@ async function refresh() {
       if (layout.agenda?.[id]) renderAgenda(view, layout.agenda[id]);
     }
   } catch {
-    if (revision === undefined) display.textContent = "Waiting for the display service…";
+    if (revision === undefined) display.textContent = t("Waiting for the display service…");
   } finally {
     setTimeout(refresh, 3000);
   }

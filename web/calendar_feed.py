@@ -167,8 +167,11 @@ def parse_feed(data, zone, now):
             entry_end = int(local_datetime(finish, zone).timestamp())
             if max(entry_start, entry_end) < now.timestamp():
                 continue
-        events.append(dict(title=str(item.get("SUMMARY") or DEFAULT_TITLE)[:240],
-                           start=entry_start, end=entry_end, all_day=all_day))
+        summary = item.get("SUMMARY")
+        event = dict(title=str(summary or DEFAULT_TITLE)[:240], start=entry_start, end=entry_end, all_day=all_day)
+        if not summary:
+            event["untitled"] = True
+        events.append(event)
     events.sort(key=lambda event: event_order(event, zone))
     return events[:CACHE_EVENTS]
 
