@@ -6,6 +6,7 @@
 import argparse
 import fcntl
 from http.client import HTTPConnection, HTTPException
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -13,11 +14,18 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
+
+# The installer places the shared policy alongside this script. In a source
+# checkout it lives with the web application.
+if not Path(__file__).with_name("release_policy.py").is_file():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+from release_policy import can_install, production_floor, release_from_tag, superseded
 
 REPO = "rogii/tv-display"
 APP = Path("/usr/local/lib/tv-display")
@@ -27,14 +35,6 @@ CONFIG = Path("/etc/tv-display")
 BUNDLE_LIMIT = 16 * 1024 * 1024
 SERVICES = ("tv-display-player.service", "tv-display-admin.service", "tv-display-kiosk.service")
 
-NUMBER = r"(?:0|[1-9][0-9]*)"
-PRERELEASE_ID = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-SEMVER = re.compile(
-    rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
-    rf"(?:-(?P<prerelease>{PRERELEASE_ID}(?:\.{PRERELEASE_ID})*))?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-)
-TAG = re.compile(r"device-(dev|production)-tv-([1-9][0-9]{0,9})-v([0-9A-Za-z.+-]{1,128})")
 RUNTIME_FILE = re.compile(
     r"web/(?:[A-Za-z0-9_]+\.py|templates/[A-Za-z0-9_.-]+\.html|static/[A-Za-z0-9_-][A-Za-z0-9_.-]*)"
 )
@@ -43,21 +43,6 @@ REQUIRED = {"release.json", "system/kiosk-browser", "web/app.py", "web/configure
             "web/templates/dashboard.html", "web/templates/login.html", "web/templates/content.html",
             "web/static/software-updates.js", "web/static/common.js", "web/static/dashboard.js",
             "web/static/editor.js", "web/static/player.js", "web/static/admin.css", "web/static/player.css"}
-
-
-def release_label(label, channel):
-    match = SEMVER.fullmatch(label) if isinstance(label, str) and len(label) <= 128 else None
-    return match is not None and bool(match["prerelease"]) == (channel == "dev")
-
-
-def release_from_tag(tag):
-    match = TAG.fullmatch(tag) if isinstance(tag, str) else None
-    if match is None:
-        return None
-    channel, sequence, label = match.groups()
-    if int(sequence) >= 2**31 or not release_label(label, channel):
-        return None
-    return {"channel": channel, "version": int(sequence), "semver": label, "tag": tag}
 
 
 def sync_directory(path):
@@ -142,19 +127,26 @@ def github(url, limit, destination=None):
 
 
 def catalog(channels):
-    rows = json.loads(github(f"https://api.github.com/repos/{REPO}/releases?per_page=100", 8 * 1024 * 1024))
-    if not isinstance(rows, list):
-        raise ValueError("GitHub did not return a release list.")
+    # Published production versions supersede dev releases even on a Pi
+    # enrolled only in dev.
+    channels = set(channels) | {"production"}
     releases = []
-    for row in rows:
-        release = release_from_tag(row.get("tag_name"))
-        if (release is None or release["channel"] not in channels or row.get("draft") is not False
-                or row.get("prerelease") != (release["channel"] == "dev")):
-            continue
-        names = {asset["name"] for asset in row["assets"]}
-        bundle = asset_name(release)
-        if {bundle, bundle + ".sig"} <= names:
-            releases.append(release)
+    for page in count(1):
+        url = f"https://api.github.com/repos/{REPO}/releases?per_page=100&page={page}"
+        rows = json.loads(github(url, 8 * 1024 * 1024))
+        if not isinstance(rows, list):
+            raise ValueError("GitHub did not return a release list.")
+        for row in rows:
+            release = release_from_tag(row.get("tag_name"))
+            if (release is None or release["channel"] not in channels or row.get("draft") is not False
+                    or row.get("prerelease") != (release["channel"] == "dev")):
+                continue
+            names = {asset["name"] for asset in row["assets"]}
+            bundle = asset_name(release)
+            if {bundle, bundle + ".sig"} <= names:
+                releases.append(release)
+        if len(rows) < 100:
+            break
     return sorted(releases, key=lambda release: release["version"], reverse=True)
 
 
@@ -335,13 +327,21 @@ def run():
         accepted[channel] = f"device-{channel}-tv-{installed['version']}-v{installed['semver']}"
     channels = list(keys)
     now = int(time.time())
-    if now - state.get("checked_at", 0) >= 300 or state.get("channels") != channels:
+    refresh = ("production_floor" not in state or state.get("channels") != channels
+               or now - state.get("checked_at", 0) >= 300)
+    if refresh:
         try:
             state.update(releases=catalog(channels), check_failed=False)
         except (OSError, ValueError, HTTPException, KeyError, TypeError, AttributeError) as error:
             print(f"Could not refresh releases: {error}", flush=True)
             state["check_failed"] = True
         state.update(checked_at=now, channels=channels)
+    catalog_releases = state.get("releases", [])
+    recorded = state.get("production_floor", ())
+    cutoff = production_floor(catalog_releases, installed, accepted, recorded)
+    releases = [release for release in catalog_releases if not superseded(release, cutoff)]
+    if refresh or cutoff != tuple(recorded) or releases != catalog_releases:
+        state.update(production_floor=cutoff, releases=releases)
         write_state(state)
 
     request = read_request()
@@ -352,8 +352,8 @@ def run():
     preference = read_mailbox(REQUEST.with_name("update-preferences.json"))
     dev_enabled = preference.get("dev", config.get("channel") == "dev") is True
     if (channel not in keys or (channel == "dev" and not dev_enabled)
-            or release not in state.get("releases", [])
-            or not can_install(release, installed, highest, accepted)):
+            or release not in releases
+            or not can_install(release, installed, highest, accepted, cutoff)):
         state.update(request=request["id"], target=None, phase="unavailable")
         write_state(state)
         return
@@ -370,15 +370,6 @@ def run():
         else:
             state["phase"] = "failed"
             write_state(state)
-
-
-def can_install(release, installed, highest, accepted):
-    channel = release["channel"]
-    sequence = highest.get(channel, 0)
-    return release["version"] > sequence or (
-        installed.get("channel") != channel and release["version"] == sequence
-        and release["tag"] == accepted.get(channel)
-    )
 
 
 def main():

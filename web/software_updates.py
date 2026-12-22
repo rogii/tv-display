@@ -7,6 +7,8 @@ from pathlib import Path
 import tempfile
 from uuid import uuid4
 
+from release_policy import can_install, production_floor
+
 STATUS = Path("/var/lib/tv-display-updater/status.json")
 CONFIG = Path("/etc/tv-display/updates.json")
 ACTIVE_PHASES = {"queued", "downloading", "installing", "recovering"}
@@ -31,16 +33,15 @@ def get_status(mailbox, installed):
     production_configured = CONFIG.with_name("release-production-public.pem").is_file()
     dev_configured = CONFIG.with_name("release-dev-public.pem").is_file()
     dev_enabled = dev_configured and preference.get("dev", config.get("channel") == "dev") is True
-    releases = []
+    catalog = state.get("releases", [])
     highest = state.get("highest", {})
     accepted = state.get("accepted", {})
-    for release in state.get("releases", []):
+    cutoff = production_floor(catalog, installed, accepted, state.get("production_floor", ()))
+    releases = []
+    for release in catalog:
         channel = release["channel"]
         enabled = dev_enabled if channel == "dev" else production_configured
-        sequence = max(highest.get(channel, 0), installed.get("version", 0) if installed.get("channel") == channel else 0)
-        returning = (installed.get("channel") != channel and release["version"] == sequence
-                     and release["tag"] == accepted.get(channel))
-        if enabled and (release["version"] > sequence or returning):
+        if enabled and can_install(release, installed, highest, accepted, cutoff):
             releases.append(release)
     return {
         "production_configured": production_configured,

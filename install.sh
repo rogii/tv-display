@@ -188,7 +188,7 @@ if [[ ! -f $app_dir/current/release.json ]]; then
     mv -Tf "$app_dir/.current-next" "$app_dir/current"
     app_stage=
 fi
-install -m 0644 "$project_dir/device-updates/updater.py" "$updater_dir/"
+install -m 0644 "$project_dir/device-updates/updater.py" "$project_dir/web/release_policy.py" "$updater_dir/"
 if [[ ! -d /etc/polkit-1/rules.d ]]; then
     install -d -m 0755 /etc/polkit-1/rules.d
 fi
