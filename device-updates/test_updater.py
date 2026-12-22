@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import updater
+import software_updates
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("build_release", ROOT / "device-updates/build-release.py")
@@ -157,6 +158,48 @@ class UpdateTest(unittest.TestCase):
                 dict(valid, tag_name="device-production-tv-2-v1.1.0")]
         with patch.object(updater, "github", return_value=json.dumps(rows)):
             self.assertEqual(updater.catalog(["dev"]), [self.release])
+
+    def test_dev_only_catalog_discovers_production_on_later_pages(self):
+        stable = updater.release_from_tag("device-production-tv-1-v1.1.0+build")
+        draft = dict(tag_name=self.release["tag"], draft=True, prerelease=True, assets=[])
+        published = dict(tag_name=stable["tag"], draft=False, prerelease=False,
+                         assets=[{"name": name} for name in ("tv-1.zip", "tv-1.zip.sig")])
+        responses = [json.dumps([draft] * 100), json.dumps([published])]
+        with patch.object(updater, "github", side_effect=responses):
+            self.assertEqual(updater.catalog(["dev"]), [stable])
+
+    def test_published_production_hides_and_rejects_superseded_dev_releases(self):
+        stable = updater.release_from_tag("device-production-tv-2-v1.1.0+build")
+        installed = updater.release_from_tag("device-production-tv-1-v1.0.0")
+        older = updater.release_from_tag("device-dev-tv-3-v1.0.9-rc.1")
+        patch_rc = updater.release_from_tag("device-dev-tv-4-v1.1.1-rc.1")
+        minor_rc = updater.release_from_tag("device-dev-tv-5-v1.10.0-rc.1")
+        releases = [minor_rc, patch_rc, older, self.release, stable]
+        (self.previous / "release.json").write_text(json.dumps(installed))
+        state_file = self.state / "status.json"
+        state_file.write_text(json.dumps({
+            "releases": releases, "highest": {"dev": 2}, "accepted": {"dev": self.release["tag"]},
+        }))
+
+        with patch.multiple(software_updates, STATUS=state_file, CONFIG=self.config / "updates.json"):
+            status = software_updates.get_status(self.request, installed)
+            self.assertTrue(status["dev_enabled"])
+            self.assertEqual(status["releases"], [minor_rc, patch_rc])
+
+        with patch.object(updater, "catalog", return_value=releases), patch.object(updater, "activate") as activate:
+            updater.run()
+            activate.assert_not_called()
+        self.assertEqual(self.status()["phase"], "unavailable")
+        self.assertEqual(self.status()["releases"], [minor_rc, patch_rc, stable])
+        self.assertEqual(self.status()["production_floor"], [1, 1, 0])
+
+        state = self.status()
+        state["checked_at"] = 0
+        state_file.write_text(json.dumps(state))
+        with patch.object(updater, "catalog", return_value=releases[:-1]):
+            updater.run()
+        self.assertEqual(self.status()["releases"], [minor_rc, patch_rc])
+        self.assertEqual(self.status()["production_floor"], [1, 1, 0])
 
     def test_device_rejects_dev_queue_when_preference_is_off(self):
         self.request.with_name("update-preferences.json").write_text(json.dumps({"dev": False}))

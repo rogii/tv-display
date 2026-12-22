@@ -11,13 +11,15 @@ import subprocess
 import tarfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from updater import release_label, REQUIRED, RUNTIME_FILE
+from updater import REQUIRED, RUNTIME_FILE
+from release_policy import release_label
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP_FILES = {"system/49-tv-display-power.rules", "install.sh", "device-updates/updater.py", "system/install-cursor-theme",
                "system/tv-display.pam", "system/tv-display-updater.service", "system/tv-display-updater.timer",
                "system/tv-display-player.service", "system/tv-display-admin.service", "system/tv-display-kiosk.service"}
-ADMIN_FILES = {"web/host_metrics.py", "web/templates/host.html", "web/static/host.js", "web/static/header.js"}
+ADMIN_FILES = {"web/host_metrics.py", "web/release_policy.py", "web/templates/host.html", "web/static/host.js",
+               "web/static/header.js"}
 PATHS = ("install.sh", "system", "web", "device-updates/updater.py")
 
 
