@@ -72,6 +72,22 @@ class LayoutTests(unittest.TestCase):
         return admin.post("/api/layout/import", headers=CSRF,
                           data={"layout": (io.BytesIO(archive), "layout.zip")})
 
+    def test_upload_fits_full_hd_using_display_orientation(self):
+        admin, _ = self.make_display()
+        original = Image.new("RGB", (2400, 1600), "#5683a2")
+        for orientation, size in ((1, (1620, 1080)), (6, (1080, 1620))):
+            with self.subTest(orientation=orientation):
+                source = io.BytesIO()
+                exif = Image.Exif()
+                exif[274] = orientation
+                original.save(source, "JPEG", exif=exif)
+                asset_id = self.upload(admin, source.getvalue(), "large.jpg")
+                with admin.get(f"/media/slideshows/{asset_id}") as response:
+                    self.assertEqual(response.status_code, 200)
+                    with Image.open(io.BytesIO(response.data)) as stored:
+                        self.assertEqual(stored.size, size)
+                        self.assertEqual(stored.getexif().get(274, 1), 1)
+
     def test_low_memory_player_bounds_still_images(self):
         with patch("app.os.sysconf", side_effect=lambda key: {"SC_PHYS_PAGES": 100_000, "SC_PAGE_SIZE": 4096}[key]):
             admin, player = self.make_display()

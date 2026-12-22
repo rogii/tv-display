@@ -31,7 +31,7 @@ from calendar_feed import CalendarRefresh, calendar_options, calendar_view, subs
 from layout_archive import ARCHIVE_LIMIT, read_archive, write_archive
 from layout_assets import (
     FONT_INPUT_LIMIT, MAX_UPLOAD, MEDIA_FOLDERS, SVG_MIME, LibraryFull, asset_name,
-    image_type, media_references, playback_image, sanitize_font, store_font, store_image,
+    image_type, media_references, playback_image, sanitize_font, store_font, store_image, uploaded_image,
 )
 
 ROTATIONS = (0, 90, 180, 270)
@@ -823,6 +823,7 @@ def create_app():
             return {"error": "Upload images up to 12 MiB each."}, 413
         try:
             mime = image_type(data)
+            data, mime = uploaded_image(data, mime)
             name = asset_name(asset.filename, 128, "Image")
             with database(db_path) as db:
                 db.execute("BEGIN IMMEDIATE")

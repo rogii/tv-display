@@ -15,6 +15,7 @@ SVG_MIME = "image/svg+xml"
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_LIBRARY = 512 * 1024 * 1024
 PLAYBACK_ANIMATION_BYTES = 32 * 1024 * 1024
+FULL_HD = (1920, 1080)
 FONT_INPUT_LIMIT = 4 * 1024 * 1024
 FONT_OUTPUT_LIMIT = 8 * 1024 * 1024
 FONT_LIBRARY_LIMIT = 48 * 1024 * 1024
@@ -64,9 +65,51 @@ def image_type(data):
     return mime
 
 
+def encode_resized_image(source, bounds, image_format):
+    from PIL import Image, ImageOps
+
+    if image_format == "JPEG":
+        draft_bounds = bounds[::-1] if source.getexif().get(274) in (5, 6, 7, 8) else bounds
+        scale = min(1, *(bound / edge for bound, edge in zip(draft_bounds, source.size)))
+        source.draft(source.mode, tuple(max(1, round(edge * scale)) for edge in source.size))
+    image = ImageOps.exif_transpose(source)
+    if image.mode in ("1", "P"):
+        image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+    elif "transparency" in image.info and image.mode in ("L", "RGB"):
+        image = image.convert("RGBA")
+    image.thumbnail(bounds, Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    options = {"compress_level": 1} if image_format == "PNG" else {"quality": 88}
+    if image.info.get("icc_profile"):
+        options["icc_profile"] = image.info["icc_profile"]
+    image.save(output, image_format, **options)
+    return output.getvalue(), IMAGE_TYPES[image_format]
+
+
+def uploaded_image(data, mime):
+    """Fit new still raster uploads within Full HD in their displayed orientation."""
+    if mime == SVG_MIME:
+        return data, mime
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data), formats=list(IMAGE_TYPES)) as source:
+            if getattr(source, "is_animated", False) or all(
+                edge <= limit for edge, limit in zip(sorted(source.size, reverse=True), FULL_HD)
+            ):
+                return data, mime
+            width, height = source.size
+            if source.getexif().get(274) in (5, 6, 7, 8):
+                width, height = height, width
+            bounds = FULL_HD if width >= height else FULL_HD[::-1]
+            return encode_resized_image(source, bounds, "PNG" if source.format == "GIF" else source.format)
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        raise ValueError("The uploaded image could not be resized.") from error
+
+
 def playback_image(data, mime, max_edge):
     """Keep the decoded image footprint manageable on a low-memory player."""
-    from PIL import Image, ImageOps
+    from PIL import Image
 
     try:
         with Image.open(io.BytesIO(data), formats=list(IMAGE_TYPES)) as source:
@@ -80,21 +123,7 @@ def playback_image(data, mime, max_edge):
                 return data, mime
             elif image_format == "GIF":
                 image_format = "PNG"
-            if image_format == "JPEG":
-                scale = max_edge / max(source.size)
-                source.draft(source.mode, tuple(max(1, round(edge * scale)) for edge in source.size))
-            image = ImageOps.exif_transpose(source)
-            if image.mode in ("1", "P"):
-                image = image.convert("RGBA" if "transparency" in image.info else "RGB")
-            elif "transparency" in image.info and image.mode in ("L", "RGB"):
-                image = image.convert("RGBA")
-            image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-            output = io.BytesIO()
-            options = {"compress_level": 1} if image_format == "PNG" else {"quality": 88}
-            if image.info.get("icc_profile"):
-                options["icc_profile"] = image.info["icc_profile"]
-            image.save(output, image_format, **options)
-            return output.getvalue(), IMAGE_TYPES[image_format]
+            return encode_resized_image(source, (max_edge, max_edge), image_format)
     except (OSError, ValueError, Image.DecompressionBombError):
         return data, mime
 
