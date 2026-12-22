@@ -8,7 +8,7 @@ from zlib import error as ZlibError
 
 from layout_assets import (
     FONT_LIBRARY_LIMIT, FONT_OUTPUT_LIMIT, MAX_LIBRARY, MAX_UPLOAD, MEDIA_FOLDERS, asset_name,
-    font_id, image_id, image_type, media_references, sanitize_font, store_font, store_image,
+    font_id, frame_font_fields, image_id, image_type, media_references, sanitize_font, store_font, store_image,
 )
 
 MANIFEST = "layout.json"
@@ -17,8 +17,8 @@ ARCHIVE_LIMIT = MAX_LIBRARY + FONT_LIBRARY_LIMIT + 2 * MANIFEST_LIMIT
 
 
 def uploaded_fonts(layout, builtin_fonts):
-    return {frame["font"] for frame in layout["frames"]
-            if frame["kind"] == "text" and frame["font"] not in builtin_fonts}
+    return {frame[field] for frame in layout["frames"] for field in frame_font_fields(frame)
+            if frame.get(field) and frame[field] not in builtin_fonts}
 
 
 def write_archive(db, layout, builtin_fonts):
@@ -127,8 +127,9 @@ def read_archive(db, stream, builtin_fonts, validate_layout):
                     font, _ = store_font(db, asset_name(name, 80, "Uploaded font"), sanitize_font(data, sanitizer))
                     imported_fonts[key] = font["id"]
             for frame in layout["frames"]:
-                if frame["kind"] == "text" and frame["font"] in imported_fonts:
-                    frame["font"] = imported_fonts[frame["font"]]
+                for field in frame_font_fields(frame):
+                    if frame.get(field) in imported_fonts:
+                        frame[field] = imported_fonts[frame[field]]
             return layout
     except (BadZipFile, ZlibError, KeyError, UnicodeError, RuntimeError, NotImplementedError,
             EOFError, json.JSONDecodeError, RecursionError) as error:

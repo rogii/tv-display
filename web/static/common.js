@@ -55,16 +55,20 @@ export function expandSystemFields(text, system) {
     Object.hasOwn(system, key) ? system[key] : token);
 }
 
-export function paintText(element, frame, system) {
-  const family = `tv-display-${frame.font}`;
-  if (!requestedFonts.has(frame.font)) {
-    requestedFonts.add(frame.font);
-    const font = new FontFace(family, `url("/fonts/${encodeURIComponent(frame.font)}")`);
-    font.load().then((loaded) => document.fonts.add(loaded)).catch(() => requestedFonts.delete(frame.font));
+export function fontFamily(id) {
+  const family = `tv-display-${id}`;
+  if (!requestedFonts.has(id)) {
+    requestedFonts.add(id);
+    const font = new FontFace(family, `url("/fonts/${encodeURIComponent(id)}")`);
+    font.load().then((loaded) => document.fonts.add(loaded)).catch(() => requestedFonts.delete(id));
   }
+  return `${family}, sans-serif`;
+}
+
+export function paintText(element, frame, system) {
   const text = expandSystemFields(frame.text, system);
   if (element.textContent !== text) element.textContent = text;
-  element.style.fontFamily = `${family}, sans-serif`;
+  element.style.fontFamily = fontFamily(frame.font);
   element.style.fontSize = `calc(var(--display-height, 400px) * ${frame.size / 1000})`;
   element.style.color = frame.color;
 }

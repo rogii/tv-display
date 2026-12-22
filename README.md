@@ -109,6 +109,8 @@ Text frames support font, size and color controls. **Upload font** adds a TTF, O
 
 Add a **Calendar** frame and set a private HTTPS or `webcal://` iCalendar subscription link from the HTTPS admin page or an SSH forward. Choose the look-ahead window, maximum number of events, refresh interval and time zone, then publish. The Pi refreshes published calendars in the background while the player is open. If a refresh fails, playback uses the last successful sync, including after a Pi restart. Layout ZIPs carry the frame settings. Set the subscription link again on the destination Pi.
 
+Set the font, color and size independently for the date and time and the event title. Adjust the date column width, column and row gaps, heading visibility and title wrapping. The editor previews the appearance with sample events. Enter a keyword to hide events whose titles contain it, regardless of capitalization. Hidden events are excluded before the maximum event count is applied.
+
 On an existing Pi, install the calendar packages once with `sudo apt-get install python3-icalendar python3-recurring-ical-events`, or rerun the updated installer. New installations include these packages. [Debian calendar recurrence package](https://packages.debian.org/trixie/python3-recurring-ical-events)
 
 The editor uses the active HDMI mode and applies screen rotation to the canvas proportions. It uses 16:9 when no TV is detected. Under **Display background**, choose a solid color or an image behind the frames.

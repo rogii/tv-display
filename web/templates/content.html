@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ t("Content") }}{% endblock %}
-{% block scripts %}<script type="module" src="{{ url_for('static', filename='editor.js') }}"></script>{% endblock %}
+{% block scripts %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}">
+  <script type="module" src="{{ url_for('static', filename='editor.js') }}"></script>
+{% endblock %}
 {% block content %}
 <main class="workspace">
   <div class="page-heading">
@@ -94,6 +97,31 @@
           </div>
           <label>{{ t("Refresh interval (minutes)") }} <input type="number" id="calendar-minutes" min="1" max="1440" step="1"></label>
           <label>{{ t("Time zone") }} <input id="calendar-timezone" placeholder="Europe/Stockholm" maxlength="80"></label>
+          <label>{{ t("Hide events with this keyword") }} <input id="calendar-hide-keyword" maxlength="160" aria-describedby="calendar-keyword-hint"></label>
+          <p class="hint" id="calendar-keyword-hint">{{ t("Matches anywhere in an event title, regardless of capitalization. Leave blank to show every title.") }}</p>
+          <p class="hint">{{ t("The preview uses sample events.") }}</p>
+          {% for part, label in [("date", "Date and time"), ("title", "Event title")] %}
+          <fieldset class="calendar-appearance">
+            <legend>{{ t(label) }}</legend>
+            <label>{{ t("Font") }} <select data-calendar-appearance="{{ part }}_font"></select></label>
+            <div class="fields">
+              <label>{{ t("Size (%)") }} <input type="number" data-calendar-appearance="{{ part }}_size" min="25" max="300" step="1"></label>
+              <label>{{ t("Text color") }} <input type="color" data-calendar-appearance="{{ part }}_color"></label>
+            </div>
+            <label class="upload button">{{ t("Upload font") }} <input type="file" data-font-target="{{ part }}_font" accept=".ttf,.otf,.woff,.woff2"></label>
+          </fieldset>
+          {% endfor %}
+          <fieldset class="calendar-appearance">
+            <legend>{{ t("Spacing and layout") }}</legend>
+            <label>{{ t("Date column width (%)") }} <input type="number" data-calendar-appearance="date_width" min="10" max="90" step="1"></label>
+            <div class="fields">
+              <label>{{ t("Column gap (%)") }} <input type="number" data-calendar-appearance="column_gap" min="0" max="300" step="1"></label>
+              <label>{{ t("Event row gap (%)") }} <input type="number" data-calendar-appearance="row_gap" min="0" max="300" step="1"></label>
+            </div>
+            <p class="hint">{{ t("Text sizes and gaps are relative to the calendar’s base text size.") }}</p>
+            <label class="calendar-checkbox"><input type="checkbox" data-calendar-appearance="show_heading"> {{ t("Show calendar heading") }}</label>
+            <label class="calendar-checkbox"><input type="checkbox" data-calendar-appearance="wrap_titles"> {{ t("Wrap long titles") }}</label>
+          </fieldset>
         </div>
         <div id="text-settings" hidden>
           <label>{{ t("Text") }} <textarea id="frame-text" rows="3" maxlength="2000"></textarea></label>
@@ -102,7 +130,7 @@
             <button type="button" id="insert-field">{{ t("Insert field") }}</button>
           </div>
           <label><span id="text-font-label">{{ t("Font") }}</span> <select id="text-font" aria-labelledby="text-font-label"></select></label>
-          <label class="upload button">{{ t("Upload font") }} <input type="file" id="upload-font" accept=".ttf,.otf,.woff,.woff2"></label>
+          <label class="upload button">{{ t("Upload font") }} <input type="file" id="upload-font" data-font-target="font" accept=".ttf,.otf,.woff,.woff2"></label>
           <p class="hint">{{ t("TTF, OTF, WOFF or WOFF2. Up to 4 MiB.") }}</p>
           <div class="fields">
             <label>{{ t("Text size (% of screen height)") }} <input type="number" id="text-size" min="1" max="50" step="0.1"></label>

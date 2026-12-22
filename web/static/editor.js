@@ -1,5 +1,6 @@
 import { api, request, update, paintBackground, paintText, placeFrame, trackDisplayHeight } from "./common.js";
 import { t } from "./localization.js";
+import { calendarAppearance, createCalendar, paintCalendar, renderAgenda } from "./calendar.js";
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas");
@@ -14,6 +15,14 @@ const fileList = byId("file-list");
 const addButtons = [...document.querySelectorAll("[data-add]")];
 const geometry = [...document.querySelectorAll("[data-geometry]")];
 const frameElements = new Map();
+const calendarPreviews = new Map();
+const calendarControls = [...document.querySelectorAll("[data-calendar-appearance]")];
+const fontUploads = [...document.querySelectorAll("[data-font-target]")];
+const sampleEvents = [
+  { start: 1789378200, title: t("Team planning meeting") },
+  { start: "2026-09-15", all_day: true, title: t("Office closed") },
+  { start: 1789565400, title: t("Project review and planning for next month") },
+];
 const frameNames = { calendar: t("Calendar"), image: t("Image"), slideshow: t("Slideshow"), web: t("Website"), text: t("Text") };
 let frames = [];
 let library = {};
@@ -199,6 +208,20 @@ function renderInspector() {
     byId("calendar-limit").value = frame.limit;
     byId("calendar-minutes").value = frame.minutes;
     byId("calendar-timezone").value = frame.timezone;
+    byId("calendar-hide-keyword").value = frame.hide_keyword ?? "";
+    for (const control of calendarControls) {
+      const field = control.dataset.calendarAppearance;
+      const value = frame[field] ?? calendarAppearance[field];
+      if (control.type === "checkbox") {
+        control.checked = value;
+      } else {
+        if (control.tagName === "SELECT") {
+          control.replaceChildren(new Option(t("System default"), ""),
+            ...Array.from(fonts.values(), (font) => new Option(font.name, font.id)));
+        }
+        control.value = value ?? "";
+      }
+    }
     byId("calendar-source-status").textContent = calendarSources.has(frame.id)
       ? t("Subscription configured on this Pi.")
       : t("Set a private subscription link on this Pi. Layout ZIPs omit subscription links.");
@@ -229,6 +252,13 @@ function updateBackgroundPreview() {
 
 function updatePreview(element, frame) {
   placeFrame(element, frame);
+  if (frame.kind === "calendar") {
+    element.setAttribute("aria-label", frame.name || t("Untitled frame"));
+    const view = calendarPreviews.get(frame.id);
+    paintCalendar(view, frame);
+    renderAgenda(view, { events: sampleEvents.slice(0, frame.limit), status: "ready" });
+    return;
+  }
   element.querySelector(".frame-name").textContent = frame.name || t("Untitled frame");
   if (frame.kind === "text") {
     paintText(element.querySelector(".frame-text"), frame, system);
@@ -313,6 +343,7 @@ function dragFrame(event, element, frame) {
 function renderCanvas() {
   for (const element of frameElements.values()) element.remove();
   frameElements.clear();
+  calendarPreviews.clear();
   byId("empty-canvas").hidden = Boolean(frames.length);
   for (const frame of frames) {
     const element = canvas.appendChild(document.createElement("div"));
@@ -321,12 +352,17 @@ function renderCanvas() {
     element.setAttribute("role", "button");
     if (frame.kind === "text") {
       element.appendChild(document.createElement("p")).className = "frame-text";
+    } else if (frame.kind === "calendar") {
+      const view = createCalendar(element);
+      view.heading.setAttribute("aria-hidden", "true");
+      view.agenda.setAttribute("aria-hidden", "true");
+      calendarPreviews.set(frame.id, view);
     } else if (frame.kind === "image" || frame.kind === "slideshow") {
       const image = element.appendChild(document.createElement("img"));
       image.alt = "";
       image.draggable = false;
     }
-    element.appendChild(document.createElement("span")).className = "frame-name";
+    if (frame.kind !== "calendar") element.appendChild(document.createElement("span")).className = "frame-name";
     const resize = element.appendChild(document.createElement("span"));
     resize.className = "resize";
     resize.setAttribute("aria-hidden", "true");
@@ -393,6 +429,7 @@ for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"]
   ["slide-seconds", "seconds", true], ["slide-fit", "fit"], ["frame-text", "text"],
   ["web-refresh", "refresh", true], ["image-fit", "fit"], ["image-library", "image"],
   ["text-font", "font"], ["text-color", "color"], ["calendar-days", "days", true],
+  ["calendar-hide-keyword", "hide_keyword"],
   ["frame-background-color", "background_color"],
   ["calendar-limit", "limit", true], ["calendar-minutes", "minutes", true], ["calendar-timezone", "timezone"]]) {
   byId(id).addEventListener("input", (event) => {
@@ -403,6 +440,26 @@ for (const [id, field, numeric] of [["frame-name", "name"], ["frame-url", "url"]
     changed();
     updatePreview(frameElements.get(frame.id), frame);
   });
+}
+
+for (const control of calendarControls) {
+  const field = control.dataset.calendarAppearance;
+  control.addEventListener("input", () => {
+    const frame = selectedFrame();
+    if (control.type === "number") {
+      if (!Number.isFinite(control.valueAsNumber)) return;
+      frame[field] = clamp(control.valueAsNumber, Number(control.min), Number(control.max));
+    } else {
+      frame[field] = control.type === "checkbox" ? control.checked : control.value || null;
+    }
+    changed();
+    updatePreview(frameElements.get(frame.id), frame);
+  });
+  if (control.type === "number") {
+    control.addEventListener("change", () => {
+      control.value = selectedFrame()[field] ?? calendarAppearance[field];
+    });
+  }
 }
 
 for (const [id, field, scale] of [["frame-angle", "angle", 1], ["text-size", "size", 10],
@@ -501,7 +558,8 @@ async function uploadImages(input, folder, addImage) {
 
 function setUploading(active) {
   uploading = active;
-  for (const id of ["upload", "upload-image", "upload-background", "upload-font"]) byId(id).disabled = active;
+  for (const id of ["upload", "upload-image", "upload-background"]) byId(id).disabled = active;
+  for (const input of fontUploads) input.disabled = active;
   refreshButtons();
 }
 
@@ -533,7 +591,7 @@ byId("upload-background").addEventListener("change", (event) => {
   });
 });
 
-byId("upload-font").addEventListener("change", async (event) => {
+async function uploadFont(event) {
   const input = event.target;
   const file = input.files[0];
   const frame = selectedFrame();
@@ -547,7 +605,7 @@ byId("upload-font").addEventListener("change", async (event) => {
     const font = await api("/api/fonts", { method: "POST", body: form });
     fonts.set(font.id, font);
     if (frames.includes(frame)) {
-      frame.font = font.id;
+      frame[input.dataset.fontTarget] = font.id;
       changed();
     }
     refreshSelected();
@@ -557,7 +615,9 @@ byId("upload-font").addEventListener("change", async (event) => {
   } finally {
     setUploading(false);
   }
-});
+}
+
+for (const input of fontUploads) input.addEventListener("change", uploadFont);
 
 function draft() {
   return { frames, background, rotation: draftRotation ?? screen.rotation };

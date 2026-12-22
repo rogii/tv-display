@@ -21,6 +21,15 @@ FONT_OUTPUT_LIMIT = 8 * 1024 * 1024
 FONT_LIBRARY_LIMIT = 48 * 1024 * 1024
 MEDIA_FOLDERS = ("logos", "backgrounds", "slideshows")
 FONT_TYPES = {b"OTTO": "font/otf", b"\x00\x01\x00\x00": "font/ttf"}
+CALENDAR_FONT_FIELDS = ("date_font", "title_font")
+
+
+def frame_font_fields(frame):
+    if frame["kind"] == "text":
+        return ("font",)
+    if frame["kind"] == "calendar":
+        return CALENDAR_FONT_FIELDS
+    return ()
 
 
 class LibraryFull(ValueError):

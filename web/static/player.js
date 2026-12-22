@@ -1,5 +1,7 @@
 import { api, paintBackground, paintText, placeFrame, trackDisplayHeight } from "./common.js";
-import { locale, t } from "./localization.js";
+import { t } from "./localization.js";
+
+import { createCalendar, paintCalendar, renderAgenda } from "./calendar.js";
 
 if (new URLSearchParams(location.search).get("hide_cursor") === "1") {
   document.documentElement.classList.add("hide-cursor");
@@ -41,11 +43,9 @@ function render(layout) {
       renderedText.push([text, frame]);
     }
     if (frame.kind === "calendar") {
-      element.classList.add("frame--calendar");
-      element.appendChild(document.createElement("h2")).textContent = frame.name;
-      const agenda = element.appendChild(document.createElement("div"));
-      agenda.className = "calendar-agenda";
-      renderedCalendars.set(frame.id, { agenda, zone: frame.timezone });
+      const view = createCalendar(element);
+      paintCalendar(view, frame);
+      renderedCalendars.set(frame.id, view);
     }
     if (frame.kind === "web" && frame.url) {
       const load = () => {
@@ -77,45 +77,6 @@ function render(layout) {
       show();
       if (frame.images.length > 1) timers.push(setInterval(show, frame.seconds * 1000));
     }
-  }
-}
-
-function renderAgenda(view, data) {
-  const snapshot = JSON.stringify([locale(), data]);
-  if (view.snapshot === snapshot) return;
-  view.snapshot = snapshot;
-  const { agenda, zone } = view;
-  agenda.replaceChildren();
-
-  if (data.events.length) {
-    const list = agenda.appendChild(document.createElement("ol"));
-    const dateFields = { weekday: "short", month: "short", day: "numeric" };
-    const dates = new Intl.DateTimeFormat(locale(), { ...dateFields, timeZone: "UTC" });
-    const dateTimes = new Intl.DateTimeFormat(locale(), {
-      ...dateFields, hour: "numeric", minute: "2-digit", timeZone: zone,
-    });
-    for (const event of data.events) {
-      const row = list.appendChild(document.createElement("li"));
-      const time = row.appendChild(document.createElement("time"));
-      const date = event.all_day ? new Date(`${event.start}T00:00:00Z`) : new Date(event.start * 1000);
-      time.dateTime = event.all_day ? event.start : date.toISOString();
-      time.textContent = event.all_day ? `${dates.format(date)} · ${t("All day")}` : dateTimes.format(date);
-      row.appendChild(document.createElement("span")).textContent = event.untitled ? t("Untitled event") : event.title;
-    }
-  }
-
-  const messages = {
-    unconfigured: "Calendar subscription required",
-    waiting: "Waiting for calendar sync…",
-    unavailable: "Calendar feed unavailable",
-    dependencies: "Calendar support needs to be installed",
-    cached: "Showing last sync",
-  };
-  const message = messages[data.status] || (data.events.length ? "" : "No upcoming events");
-  if (message) {
-    const status = agenda.appendChild(document.createElement("p"));
-    status.className = "calendar-status";
-    status.textContent = t(message);
   }
 }
 
